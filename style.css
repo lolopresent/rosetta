@@ -58,7 +58,7 @@ body.rs-off .rs-redo {
     display: none !important;
 }
 .mes_button.rs-btn.rs-done {
-    color: #c97b94;
+    color: var(--SmartThemeQuoteColor);
     opacity: 1;
 }
 .mes.rs-flip .mes_button.rs-btn.rs-done {
@@ -66,100 +66,172 @@ body.rs-off .rs-redo {
     opacity: 0.6;
 }
 
-/* ---------- settings panel ---------- */
-.rs-panel .inline-drawer-header {
-    background: linear-gradient(90deg, #e7a0b0, #c97b94);
-    color: #fff;
-    border-radius: 8px;
-}
-.rs-panel .inline-drawer-header b {
-    color: #fff;
-}
-.rs-panel .rs-card {
-    margin-top: 8px;
-}
-.rs-card {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: linear-gradient(180deg, #fff8f8, #fbeef0);
-    color: #5b3a44;
-    border: 1px solid #f0cfd8;
-}
-.rs-card small {
-    opacity: 0.75;
-    line-height: 1.35;
-}
-.rs-card .text_pole,
-.rs-card select {
-    background: #fff;
-    color: #5b3a44;
-    border: 1px solid #ecc2cd;
-    margin: 0;
-}
-.rs-card .checkbox_label span {
-    color: #5b3a44;
-    font-weight: 600;
-}
-.rs-row {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-}
-.rs-label {
-    font-weight: 600;
-    font-size: 0.92em;
-}
-.rs-radio {
-    display: flex;
+/* ---------- settings panel (follows the user's theme colors) ---------- */
+.rs-title {
+    display: inline-flex;
     align-items: center;
-    gap: 6px;
-    cursor: pointer;
+    gap: 0.5em;
 }
-.rs-radio input {
-    accent-color: #c97b94;
+.rs-badge {
+    font-size: 0.72em;
+    font-weight: 600;
+    line-height: 1;
+    padding: 0.3em 0.6em;
+    border-radius: 999px;
+    border: 1px solid var(--SmartThemeQuoteColor);
+    color: var(--SmartThemeQuoteColor);
 }
-.rs-card input[type="checkbox"] {
-    accent-color: #c97b94;
+.rs-badge:empty {
+    display: none;
 }
-.rs-head {
+.rs-badge.rs-badge-off {
+    border-color: var(--SmartThemeBorderColor);
+    color: var(--SmartThemeBodyColor);
+    opacity: 0.55;
+}
+
+.rs-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 4px 2px 8px;
+}
+.rs-sec {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 10px;
+    border: 1px solid var(--SmartThemeBorderColor);
+    background-color: var(--black30a);
+}
+.rs-sec-title {
+    margin: 0;
+    font-size: 0.95em;
+    font-weight: 600;
+}
+.rs-sec-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
 }
+.rs-sec .checkbox_label span {
+    font-weight: 600;
+}
+.rs-main-toggle {
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--SmartThemeBorderColor);
+}
+.rs-panel small {
+    display: block;
+    opacity: 0.7;
+    font-size: 0.85em;
+    line-height: 1.4;
+}
+
+.rs-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.rs-field > label {
+    font-size: 0.92em;
+    font-weight: 600;
+}
+.rs-field .text_pole,
+.rs-sec textarea.text_pole {
+    margin: 0;
+    width: 100%;
+}
+.rs-field input[type="number"] {
+    max-width: 10em;
+}
+
+/* view picker: one row per option, the chosen one is outlined */
+.rs-views {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.rs-view {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--SmartThemeBorderColor);
+    cursor: pointer;
+    transition: border-color var(--animation-duration, 0.2s), background-color var(--animation-duration, 0.2s);
+}
+.rs-view:hover {
+    background-color: color-mix(in srgb, var(--SmartThemeBodyColor) 6%, transparent);
+}
+.rs-view:has(input:checked) {
+    border-color: var(--SmartThemeQuoteColor);
+    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 10%, transparent);
+    box-shadow: inset 3px 0 0 var(--SmartThemeQuoteColor);
+}
+.rs-view input {
+    margin-top: 0.2em;
+    flex-shrink: 0;
+}
+.rs-view-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+/* where to save: this bot / this chat */
 .rs-seg {
     display: inline-flex;
-    border: 1px solid #e7a0b0;
+    border: 1px solid var(--SmartThemeBorderColor);
     border-radius: 999px;
     overflow: hidden;
 }
 .rs-seg button {
     border: 0;
     background: transparent;
-    color: #c97b94;
+    color: var(--SmartThemeBodyColor);
+    opacity: 0.7;
     font-size: 0.85em;
-    padding: 3px 10px;
+    padding: 4px 12px;
     cursor: pointer;
 }
+.rs-seg button + button {
+    border-left: 1px solid var(--SmartThemeBorderColor);
+}
 .rs-seg button.rs-on {
-    background: linear-gradient(90deg, #e7a0b0, #c97b94);
-    color: #fff;
+    opacity: 1;
+    font-weight: 600;
+    color: var(--SmartThemeQuoteColor);
+    background-color: color-mix(in srgb, var(--SmartThemeQuoteColor) 18%, transparent);
 }
 .rs-seg button:disabled {
-    opacity: 0.35;
+    opacity: 0.3;
     cursor: not-allowed;
 }
+
 .rs-actions {
-    flex-direction: row;
+    display: flex;
     flex-wrap: wrap;
+    gap: 6px;
 }
 .rs-actions .menu_button {
-    background: #fff;
-    color: #c97b94;
-    border: 1px solid #e7a0b0;
-    width: auto;
-    padding: 4px 10px;
+    margin: 0;
+}
+
+/* phones: a bit roomier to tap */
+@media (max-width: 1000px) {
+    .rs-view {
+        padding: 10px;
+    }
+    .rs-seg button {
+        padding: 6px 14px;
+    }
+    .rs-actions .menu_button {
+        flex: 1 1 auto;
+        justify-content: center;
+    }
 }

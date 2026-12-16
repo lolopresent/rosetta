@@ -29,11 +29,11 @@
     };
 
     const VIEWS = [
-        [1, '번역 아래에 원문 작게'],
-        [2, '번역만 (줄을 누르면 원문)'],
-        [3, '번역만 (버튼으로 원문 전체 보기)'],
-        [4, '대사만 원문 ("따옴표" 속은 원문, 나머지는 번역)'],
-        [5, '대사만 나란히 (번역 대사 옆에 원문 대사 작게)'],
+        [1, '번역 + 원문 작게', '번역한 줄 아래에 원문을 작게 보여 줘요.'],
+        [2, '번역만', '줄을 누르면 그 줄의 원문이 보여요.'],
+        [3, '번역만 (버튼으로 전환)', '메시지 버튼으로 원문 전체와 바꿔 봐요.'],
+        [4, '대사만 원문', '"따옴표" 속 대사는 원문, 나머지는 번역이에요.'],
+        [5, '대사 나란히', '번역 대사 바로 옆에 원문 대사를 작게 붙여요.'],
     ];
     const TAP_VIEWS = [2, 4, 5];
 
@@ -621,81 +621,89 @@
         for (const [v] of VIEWS) b.classList.toggle(`rs-view-${v}`, Number(s.view) === v);
         b.classList.toggle('rs-tap', TAP_VIEWS.includes(Number(s.view)));
         b.classList.toggle('rs-off', !s.enabled);
+        const badge = document.getElementById(`${ID}_badge`);
+        if (badge) {
+            badge.textContent = s.enabled ? '켜짐' : '꺼짐';
+            badge.classList.toggle('rs-badge-off', !s.enabled);
+        }
     }
 
     function panelHtml() {
-        const s = settings();
         const langOpts = Object.entries(LANGS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
-        const viewOpts = VIEWS.map(([v, label]) => `
-            <label class="rs-radio"><input type="radio" name="${ID}_view" value="${v}"><span>${label}</span></label>`).join('');
+        const viewOpts = VIEWS.map(([v, title, desc]) => `
+                        <label class="rs-view">
+                            <input type="radio" name="${ID}_view" value="${v}">
+                            <span class="rs-view-text"><b>${title}</b><small>${desc}</small></span>
+                        </label>`).join('');
         const seg = (field) => `
-            <div class="rs-seg" data-field="${field}">
-                <button type="button" data-where="char">이 봇</button>
-                <button type="button" data-where="chat">이 채팅</button>
-            </div>`;
+                            <div class="rs-seg" data-field="${field}" title="어디에 저장할까요?">
+                                <button type="button" data-where="char">이 봇</button>
+                                <button type="button" data-where="chat">이 채팅</button>
+                            </div>`;
         return `
         <div id="${ID}_settings" class="extension_settings rs-panel">
             <div class="inline-drawer">
                 <div class="inline-drawer-toggle inline-drawer-header">
-                    <b>${NAME}</b>
+                    <b class="rs-title">${NAME}<span id="${ID}_badge" class="rs-badge"></span></b>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                 </div>
-                <div class="inline-drawer-content">
-                    <div class="rs-card">
-                        <label class="checkbox_label"><input id="${ID}_enabled" type="checkbox"><span>켜기</span></label>
+                <div class="inline-drawer-content rs-body">
+                    <section class="rs-sec">
+                        <label class="checkbox_label rs-main-toggle"><input id="${ID}_enabled" type="checkbox"><span>로제타 켜기</span></label>
 
-                        <div class="rs-row">
-                            <span class="rs-label">언제 번역할까요?</span>
+                        <div class="rs-field">
+                            <label for="${ID}_when">언제 번역할까요?</label>
                             <select id="${ID}_when" class="text_pole">
                                 <option value="auto">AI 답이 오면 바로 자동으로</option>
-                                <option value="button">버튼 (<i class="fa-solid fa-language"></i>) 누를 때만</option>
+                                <option value="button">번역 버튼을 누를 때만</option>
                             </select>
                         </div>
 
-                        <div class="rs-row">
-                            <span class="rs-label">어떤 말로 바꿀까요?</span>
+                        <div class="rs-field">
+                            <label for="${ID}_target">어떤 말로 바꿀까요?</label>
                             <select id="${ID}_target" class="text_pole">${langOpts}</select>
                             <small>원문 언어는 알아서 알아봐요. 이미 이 언어인 줄은 건너뛰어요.</small>
                         </div>
 
-                        <div class="rs-row">
-                            <span class="rs-label">번역에 쓸 연결 프로필</span>
+                        <div class="rs-field">
+                            <label for="${ID}_profile">번역에 쓸 연결 프로필</label>
                             <select id="${ID}_profile" class="text_pole"></select>
-                            <small id="${ID}_profile_note">실리 맨 위 🔌 연결 화면에서 만든 "연결 프로필" 중에 골라요. 키는 로제타가 따로 저장하지 않아요.</small>
+                            <small id="${ID}_profile_note">맨 위 🔌 연결 화면에서 만든 연결 프로필 중에 골라요. 키는 로제타가 따로 저장하지 않아요.</small>
                         </div>
 
-                        <div class="rs-row">
-                            <span class="rs-label">한 번에 받을 최대 길이 (토큰)</span>
+                        <div class="rs-field">
+                            <label for="${ID}_max">한 번에 받을 최대 길이 (토큰)</label>
                             <input id="${ID}_max" type="number" class="text_pole" min="256" max="32000" step="256">
                         </div>
-                    </div>
+                    </section>
 
-                    <div class="rs-card">
-                        <span class="rs-label">보기 방식</span>
-                        ${viewOpts}
-                    </div>
+                    <section class="rs-sec">
+                        <h4 class="rs-sec-title">보기 방식</h4>
+                        <div class="rs-views">${viewOpts}
+                        </div>
+                    </section>
 
-                    <div class="rs-card">
-                        <div class="rs-head">
+                    <section class="rs-sec">
+                        <div class="rs-sec-head">
                             <label class="checkbox_label"><input id="${ID}_gon" type="checkbox"><span>용어집</span></label>
                             ${seg('glossary')}
                         </div>
                         <textarea id="${ID}_glossary" class="text_pole" rows="4" placeholder="한 줄에 하나씩: 원문 = 번역&#10;예) Seraphina = 세라피나&#10;Lord = 영주님"></textarea>
                         <small class="rs-where-note" data-field="glossary"></small>
-                    </div>
+                    </section>
 
-                    <div class="rs-card">
-                        <div class="rs-head">
+                    <section class="rs-sec">
+                        <div class="rs-sec-head">
                             <label class="checkbox_label"><input id="${ID}_son" type="checkbox"><span>문체 지시</span></label>
                             ${seg('style')}
                         </div>
                         <textarea id="${ID}_style" class="text_pole" rows="3" placeholder="예) 반말로, 서술은 소설처럼 담담하게"></textarea>
                         <small class="rs-where-note" data-field="style"></small>
-                    </div>
+                    </section>
 
-                    <div class="rs-card rs-actions">
-                        <div id="${ID}_redraw" class="menu_button"><i class="fa-solid fa-wand-magic-sparkles"></i> 보기 방식 다시 적용</div>
-                        <div id="${ID}_clear" class="menu_button"><i class="fa-solid fa-eraser"></i> 이 채팅 번역 지우기</div>
+                    <div class="rs-actions">
+                        <div id="${ID}_redraw" class="menu_button menu_button_icon"><i class="fa-solid fa-wand-magic-sparkles"></i><span>보기 방식 다시 적용</span></div>
+                        <div id="${ID}_clear" class="menu_button menu_button_icon"><i class="fa-solid fa-eraser"></i><span>이 채팅 번역 지우기</span></div>
                     </div>
                 </div>
             </div>
