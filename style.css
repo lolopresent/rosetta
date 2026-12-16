@@ -185,20 +185,6 @@ body.rs-off .rs-redo {
     margin-left: 0.4em;
 }
 
-/* top row: on/off + when */
-.rs-top {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-.rs-top .checkbox_label {
-    flex: none;
-    font-weight: 600;
-}
-.rs-top select {
-    flex: 1 1 auto;
-}
-
 /* tabs: 전역 / 이 봇 / 이 채팅 */
 .rs-tabs {
     display: flex;
@@ -237,19 +223,6 @@ body.rs-off .rs-redo {
 }
 .rs-field > label {
     font-weight: 600;
-}
-.rs-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 8px;
-}
-.rs-grid + .rs-hint {
-    margin-top: -4px;
-}
-.rs-checks {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 14px;
 }
 .rs-row {
     display: flex;
@@ -362,11 +335,6 @@ body.rs-off .rs-redo {
     cursor: default;
 }
 
-@media (max-width: 420px) {
-    .rs-grid {
-        grid-template-columns: minmax(0, 1fr);
-    }
-}
 
 /* folded character voices: name · speech level · quirks */
 .rs-panel .rs-voices > summary .rs-count { opacity: .6; font-size: .9em; margin-left: .3em; }
@@ -405,4 +373,151 @@ body.rs-off .rs-redo {
 #rosetta_settings .rs-body .rs-add {
     flex: none;
     min-width: max-content;
+}
+
+/* ---------- 1.1.3 layout: grouped sections, label left / control right, switch rows ---------- */
+.rs-top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.rs-top select {
+    flex: 1 1 auto;
+}
+.rs-sec {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.rs-sec-h {
+    font-size: 0.8em;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    opacity: 0.6;
+    padding: 0 2px;
+}
+.rs-group {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 8px;
+    overflow: hidden;
+}
+.rs-line {
+    display: grid;
+    grid-template-columns: minmax(6em, 36%) minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+    min-height: 40px;
+    padding: 4px 10px;
+    margin: 0;
+}
+.rs-group > .rs-line + .rs-line {
+    border-top: 1px solid var(--SmartThemeBorderColor);
+}
+.rs-line-plain {
+    padding: 0;
+    min-height: 0;
+}
+.rs-lab {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    font-weight: 500;
+}
+.rs-lab small {
+    font-size: 0.8em;
+    font-weight: 400;
+    opacity: 0.6;
+    line-height: 1.3;
+}
+.rs-switch {
+    grid-template-columns: minmax(0, 1fr) auto;
+    cursor: pointer;
+}
+.rs-top .rs-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    font-weight: 600;
+    cursor: pointer;
+    margin: 0;
+}
+.rs-hint.rs-warn {
+    color: var(--SmartThemeQuoteColor);
+    opacity: 1;
+}
+.rs-hint:empty {
+    display: none;
+}
+.rs-sec > .rs-hint {
+    padding: 0 2px;
+}
+.rs-more > summary .rs-count {
+    opacity: 0.6;
+    font-size: 0.9em;
+    margin-left: 0.3em;
+}
+
+/* switch: a theme-colored track in place of SillyTavern's square checkbox (only inside this panel) */
+#rosetta_settings input.rs-sw[type="checkbox"] {
+    -webkit-appearance: none;
+    appearance: none;
+    position: relative;
+    display: inline-block;
+    flex: none;
+    width: 2.3em;
+    height: 1.35em;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    outline: none;
+    background: var(--SmartThemeBorderColor);
+    box-shadow: none;
+    filter: none;
+    transform: none;
+    cursor: pointer;
+    transition: background-color var(--animation-duration, 0.15s) ease;
+}
+#rosetta_settings input.rs-sw[type="checkbox"]::before {
+    content: "";
+    position: absolute;
+    top: 0.15em;
+    left: 0.15em;
+    width: 1.05em;
+    height: 1.05em;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    clip-path: none;
+    transform: translateX(0);
+    transition: transform var(--animation-duration, 0.15s) ease;
+}
+#rosetta_settings input.rs-sw[type="checkbox"]:checked {
+    background: var(--SmartThemeQuoteColor);
+}
+#rosetta_settings input.rs-sw[type="checkbox"]:checked::before {
+    transform: translateX(0.95em);
+}
+#rosetta_settings input.rs-sw[type="checkbox"]:focus-visible {
+    outline: 2px solid var(--SmartThemeQuoteColor);
+    outline-offset: 2px;
+}
+#rosetta_settings input.rs-sw[type="checkbox"]:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+/* fields inside a row fill their column; the row keeps its height */
+#rosetta_settings .rs-line select,
+#rosetta_settings .rs-line input.text_pole {
+    width: 100%;
+}
+#rosetta_settings .rs-line .rs-row {
+    min-width: 0;
+}
+#rosetta_settings .rs-line .rs-row select {
+    min-width: 0;
 }

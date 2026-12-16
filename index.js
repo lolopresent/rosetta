@@ -253,6 +253,7 @@
         if (where === 'global') {
             Object.assign(settings(), patch);
             saveSettings();
+            syncCommonCount();
             return true;
         }
         if (where === 'char') {
@@ -1063,9 +1064,9 @@
 
     const TABS = [['global', '전역'], ['char', '이 봇'], ['chat', '이 채팅']];
     const SCOPE_HINT = {
-        global: '모든 봇과 채팅에 써요.',
-        char: '이 봇의 모든 채팅에 써요. 전역과 겹치면 이 봇 쪽이 이겨요.',
-        chat: '지금 채팅에만 써요. 겹치면 이 채팅 쪽이 가장 우선이에요.',
+        global: '모든 봇과 채팅에 써요. 봇·채팅 탭에 같은 말이 있으면 그쪽이 우선해요.',
+        char: '전역보다 우선해요.',
+        chat: '지금 채팅에만 써요. 가장 우선해요.',
     };
 
     const escAttr = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -1176,10 +1177,17 @@
         }
     }
 
+    // One switch row: label on the left (with an optional short line under it), switch on the right.
+    function switchHtml(key, label, sub = '') {
+        return `<label class="rs-line rs-switch" for="${ID}_${key}">`
+            + `<span class="rs-lab">${label}${sub ? `<small>${sub}</small>` : ''}</span>`
+            + `<input id="${ID}_${key}" type="checkbox" class="rs-sw"></label>`;
+    }
+
     function panelHtml() {
         const langOpts = Object.entries(LANGS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
         const viewOpts = VIEWS.map(([v, title]) => `<option value="${v}">${title}</option>`).join('');
-        const tabs = TABS.map(([k, label]) => `<button type="button" class="rs-tab" data-tab="${k}">${label}</button>`).join('');
+        const tabs = TABS.map(([k, label]) => `<button type="button" class="rs-tab" role="tab" data-tab="${k}">${label}</button>`).join('');
         return `
         <div id="${ID}_settings" class="extension_settings rs-panel">
             <div class="inline-drawer">
@@ -1189,7 +1197,7 @@
                 </div>
                 <div class="inline-drawer-content rs-body">
                     <div class="rs-top">
-                        <label class="checkbox_label"><input id="${ID}_enabled" type="checkbox"><span>켜기</span></label>
+                        <label class="rs-switch rs-main" for="${ID}_enabled"><input id="${ID}_enabled" type="checkbox" class="rs-sw"><span>켜기</span></label>
                         <select id="${ID}_when" class="text_pole" title="언제 번역할까요?">
                             <option value="auto">AI 답이 오면 자동 번역</option>
                             <option value="button">번역 버튼 누를 때만</option>
@@ -1199,50 +1207,69 @@
                     <div class="rs-tabs" role="tablist">${tabs}</div>
 
                     <div class="rs-pane" data-pane="global">
-                        <div class="rs-grid">
-                            <div class="rs-field">
-                                <label for="${ID}_target">번역할 말</label>
-                                <select id="${ID}_target" class="text_pole">${langOpts}</select>
+                        <div class="rs-sec">
+                            <div class="rs-sec-h">번역</div>
+                            <div class="rs-group">
+                                <div class="rs-line">
+                                    <label class="rs-lab" for="${ID}_target">번역할 말</label>
+                                    <select id="${ID}_target" class="text_pole">${langOpts}</select>
+                                </div>
+                                <div class="rs-line">
+                                    <label class="rs-lab" for="${ID}_view">보기 방식</label>
+                                    <select id="${ID}_view" class="text_pole">${viewOpts}</select>
+                                </div>
+                                <div class="rs-line">
+                                    <label class="rs-lab" for="${ID}_profile" title="맨 위 🔌 화면에서 만든 연결 프로필 중에 골라요">번역 모델</label>
+                                    <select id="${ID}_profile" class="text_pole"></select>
+                                </div>
                             </div>
-                            <div class="rs-field">
-                                <label for="${ID}_view">보기 방식</label>
-                                <select id="${ID}_view" class="text_pole">${viewOpts}</select>
+                            <small id="${ID}_view_hint" class="rs-hint"></small>
+                            <small id="${ID}_profile_note" class="rs-hint rs-warn"></small>
+                        </div>
+
+                        <div class="rs-sec">
+                            <div class="rs-sec-h">번역에 같이 쓰기</div>
+                            <div class="rs-group">
+                                ${switchHtml('gon', '용어집')}
+                                ${switchHtml('aon', '용어 자동 모으기', '번역하다 나온 이름을 채팅에 모아요')}
+                                ${switchHtml('son', '문체 지시')}
+                                ${switchHtml('ron', '인물 말투 맞추기', '봇 카드·로어북에서 말투를 읽어 둬요')}
                             </div>
                         </div>
-                        <small id="${ID}_view_hint" class="rs-hint"></small>
-                        <div class="rs-field">
-                            <label for="${ID}_profile">연결 프로필</label>
-                            <select id="${ID}_profile" class="text_pole"></select>
-                            <small id="${ID}_profile_note" class="rs-hint">번역에 쓸 모델이에요. 맨 위 🔌 화면에서 만든 프로필 중에 골라요.</small>
+
+                        <div class="rs-sec">
+                            <div class="rs-sec-h">화면</div>
+                            <div class="rs-group">
+                                ${switchHtml('menu', '마법봉 메뉴에 보이기', '입력창 왼쪽 메뉴에서 켜고 끄기')}
+                            </div>
                         </div>
-                        <div class="rs-checks">
-                            <label class="checkbox_label"><input id="${ID}_gon" type="checkbox"><span>용어집 쓰기</span></label>
-                            <label class="checkbox_label"><input id="${ID}_aon" type="checkbox"><span>용어 자동 모으기</span></label>
-                            <label class="checkbox_label"><input id="${ID}_son" type="checkbox"><span>문체 지시 쓰기</span></label>
-                            <label class="checkbox_label"><input id="${ID}_ron" type="checkbox"><span>인물 말투 자동으로 맞추기</span></label>
-                            <label class="checkbox_label" title="입력창 왼쪽 마법봉 메뉴에 켜기/끄기와 보기 바꾸기를 넣어요"><input id="${ID}_menu" type="checkbox"><span>마법봉 메뉴에 보이기</span></label>
-                        </div>
-                        <small class="rs-hint">인물 말투: 따로 할 건 없어요. 채팅에서 처음 번역할 때 봇 카드와 로어북을 한 번 읽어(최대 약 1500토큰) 인물마다 반말·존댓말 같은 말투를 적어 두고, 번역할 때 그 글에 나온 인물만 짧게 붙여요. 말버릇은 그 글에서 대사하는 인물(최대 4명)만 붙어요.</small>
-                        <small class="rs-hint">${SCOPE_HINT.global}</small>
-                        ${scopeBoxes('global')}
+
+                        <details class="rs-more rs-common">
+                            <summary>모든 채팅 공통 용어집·문체 <span id="${ID}_common_count" class="rs-count"></span></summary>
+                            <small class="rs-hint">${SCOPE_HINT.global}</small>
+                            ${scopeBoxes('global')}
+                        </details>
+
                         <details class="rs-more">
                             <summary>고급 설정</summary>
-                            <div class="rs-field">
-                                <label for="${ID}_max">한 번에 받을 최대 길이 (토큰)</label>
+                            <div class="rs-line rs-line-plain">
+                                <label class="rs-lab" for="${ID}_max">최대 길이 (토큰)</label>
                                 <input id="${ID}_max" type="number" class="text_pole" min="256" max="32000" step="256">
                             </div>
                             <div class="rs-field">
-                                <label for="${ID}_preset">기본 번역 지시문</label>
-                                <div class="rs-row">
-                                    <select id="${ID}_preset" class="text_pole">
-                                        <option value="full">촘촘하게 (권장)</option>
-                                        <option value="short">짧게 (토큰 아끼기)</option>
-                                        <option value="custom">직접 쓰기</option>
-                                    </select>
-                                    <div id="${ID}_guide_reset" class="menu_button menu_button_icon" title="촘촘하게로 되돌리기"><i class="fa-solid fa-rotate-left"></i><span>기본값</span></div>
+                                <div class="rs-line rs-line-plain">
+                                    <label class="rs-lab" for="${ID}_preset">기본 지시문</label>
+                                    <div class="rs-row">
+                                        <select id="${ID}_preset" class="text_pole">
+                                            <option value="full">촘촘하게 (권장)</option>
+                                            <option value="short">짧게 (토큰 아끼기)</option>
+                                            <option value="custom">직접 쓰기</option>
+                                        </select>
+                                        <div id="${ID}_guide_reset" class="menu_button menu_button_icon" title="촘촘하게로 되돌리기"><i class="fa-solid fa-rotate-left"></i></div>
+                                    </div>
                                 </div>
                                 <textarea id="${ID}_guide" class="text_pole rs-mono" rows="6"></textarea>
-                                <small class="rs-hint">번역할 때마다 항상 같이 보내는 영어 지시예요. 고쳐 쓰면 '직접 쓰기'로 바뀌어요. 줄 번호 형식 규칙은 따로 붙어서 여기서 다루지 않아요.</small>
+                                <small class="rs-hint">번역할 때마다 같이 보내는 영어 지시예요. 고치면 '직접 쓰기'로 바뀌어요.</small>
                             </div>
                         </details>
                     </div>
@@ -1257,7 +1284,7 @@
                         ${scopeBoxes('chat', voiceBox())}
                         <div class="rs-actions">
                             <div id="${ID}_redraw" class="menu_button menu_button_icon"><i class="fa-solid fa-wand-magic-sparkles"></i><span>보기 다시 적용</span></div>
-                            <div id="${ID}_clear" class="menu_button menu_button_icon"><i class="fa-solid fa-eraser"></i><span>이 채팅 번역 지우기</span></div>
+                            <div id="${ID}_clear" class="menu_button menu_button_icon"><i class="fa-solid fa-eraser"></i><span>번역 지우기</span></div>
                         </div>
                     </div>
                 </div>
@@ -1292,6 +1319,7 @@
             safe(() => renderRows(where, 'glossary'));
         }
         safe(() => renderRows('chat', 'voice'));
+        safe(syncCommonCount);
         const vn = $id('voice_note');
         if (vn) {
             vn.textContent = settings().refOn
@@ -1302,11 +1330,20 @@
         if (note) {
             const c = ctx();
             note.textContent = charOk
-                ? `'${c.characters[c.characterId]?.name ?? ''}' 캐릭터 카드에 저장돼요. ${SCOPE_HINT.char}`
+                ? `'${c.characters[c.characterId]?.name ?? ''}' 카드에 저장돼요. ${SCOPE_HINT.char}`
                 : ctx().groupId
                     ? '단체 채팅에서는 봇 설정을 쓸 수 없어요. 이 채팅 탭을 써 주세요.'
                     : '지금 열린 캐릭터 채팅이 없어요. 캐릭터와 채팅을 열면 여기에 저장할 수 있어요.';
         }
+    }
+
+    // "용어 3개 · 문체 있음" on the folded 공통 section, so it is clear what is inside without opening it.
+    function syncCommonCount() {
+        const cc = $id('common_count');
+        if (!cc) return;
+        const g = readScope('global');
+        const n = parseGlossary(g.glossary).size;
+        cc.textContent = [n ? `용어 ${n}개` : '', String(g.style ?? '').trim() ? '문체 있음' : ''].filter(Boolean).join(' · ');
     }
 
     function syncViewHint() {
@@ -1452,6 +1489,7 @@
             c.ConnectionManagerRequestService.handleDropdown(`#${ID}_profile`, s.profile, (profile) => {
                 s.profile = profile?.id ?? '';
                 saveSettings();
+                syncProfileNote();
             });
             const first = $id('profile').querySelector('option[value=""]');
             if (first) first.textContent = '— 연결 프로필 고르기 —';
@@ -1461,7 +1499,16 @@
             note.textContent = '연결 프로필(Connection Profiles) 확장이 꺼져 있어요. 확장 관리에서 켜 주세요.';
         }
 
+        syncProfileNote();
         refreshScopeUI();
+    }
+
+    // Only speaks up when something needs doing.
+    function syncProfileNote() {
+        const note = $id('profile_note');
+        const sel = $id('profile');
+        if (!note || !sel || sel.disabled) return;
+        note.textContent = settings().profile ? '' : '번역에 쓸 모델을 골라 주세요. 맨 위 🔌 화면에서 만든 연결 프로필이 나와요.';
     }
 
     async function showVersion() {
