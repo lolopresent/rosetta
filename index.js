@@ -23,7 +23,8 @@
         guidePreset: 'full',   // 'full' | 'short' | 'custom'
         guide: '',             // custom translation guidance (guidePreset 'custom')
         tab: 'global',         // last open settings tab
-        refOn: true,           // make one short voice summary per chat from the bot card + lorebook
+        refOn: true,
+        menuOn: true,          // show 🔮 로제타 entries in the input bar's wand menu           // make one short voice summary per chat from the bot card + lorebook
     };
 
     const LANGS = {
@@ -845,9 +846,6 @@
         const msg = ctx().chat?.[Number(id)];
         const working = busy.has(Number(id));
         btn.classList.toggle('rs-busy', working);
-        btn.classList.toggle('fa-spin', working);
-        btn.classList.toggle('fa-spinner', working);
-        btn.classList.toggle('fa-language', !working);
         const done = isTranslated(msg);
         btn.classList.toggle('rs-done', done);
         btn.title = working ? '번역하는 중…' : done ? (flipped.has(Number(id)) ? '번역 보기' : '원문 보기') : '번역하기';
@@ -856,7 +854,7 @@
 
     // ---------- message buttons ----------
     function buttonHtml() {
-        return '<div class="mes_button rs-btn fa-solid fa-language" title="번역하기"></div>';
+        return '<div class="mes_button rs-btn" title="번역하기"><span class="rs-orb">🔮</span></div>';
     }
     function redoHtml() {
         return '<div class="mes_button rs-redo fa-solid fa-rotate" title="🔮 처음부터 다시 번역"></div>';
@@ -865,6 +863,7 @@
     function addButtonsTo(root) {
         const buttons = root.querySelector('.mes_buttons');
         if (!buttons) return;
+        buttons.querySelector('.rs-btn.fa-language')?.remove();   // 1.1.0 and older used a Font Awesome icon
         if (!buttons.querySelector('.rs-btn')) {
             const edit = buttons.querySelector('.mes_edit');
             (edit ?? buttons.lastElementChild)?.insertAdjacentHTML(edit ? 'beforebegin' : 'afterend', buttonHtml());
@@ -979,6 +978,65 @@
         toastr.success('이 채팅의 번역을 지웠어요.', NAME);
     }
 
+    // ---------- wand menu (input bar) ----------
+    function wandHtml() {
+        return `<div id="${ID}_wand_container" class="extension_container">`
+            + `<div id="${ID}_wand_toggle" class="list-group-item flex-container flexGap5" title="번역 켜고 끄기"><div class="extensionsMenuExtensionButton rs-wand-orb">🔮</div><span></span></div>`
+            + `<div id="${ID}_wand_view" class="list-group-item flex-container flexGap5" title="누를 때마다 다음 보기 방식으로 바뀌어요"><div class="extensionsMenuExtensionButton fa-solid fa-eye"></div><span></span></div>`
+            + '</div>';
+    }
+
+    function installWand() {
+        const menu = document.getElementById('extensionsMenu');
+        if (!menu) return false;
+        if (!document.getElementById(`${ID}_wand_container`)) {
+            menu.insertAdjacentHTML('beforeend', wandHtml());
+            document.getElementById(`${ID}_wand_toggle`).addEventListener('click', () => {
+                setEnabled(!settings().enabled);
+                toastr.info(settings().enabled ? '로제타를 켰어요.' : '로제타를 껐어요.', NAME);
+            });
+            document.getElementById(`${ID}_wand_view`).addEventListener('click', async () => {
+                const i = VIEWS.findIndex(([n]) => n === Number(settings().view));
+                const next = VIEWS[(i + 1) % VIEWS.length];
+                toastr.info(`보기: ${next[1]}`, NAME);
+                await setView(next[0]);
+            });
+        }
+        syncWand();
+        return true;
+    }
+
+    function syncWand() {
+        const s = settings();
+        const box = document.getElementById(`${ID}_wand_container`);
+        if (!box) return;
+        box.style.display = s.menuOn ? '' : 'none';
+        const t = box.querySelector(`#${ID}_wand_toggle`);
+        t.querySelector('span').textContent = s.enabled ? '로제타 끄기' : '로제타 켜기';
+        t.classList.toggle('rs-wand-off', !s.enabled);
+        const v = VIEWS.find(([n]) => n === Number(s.view)) ?? VIEWS[0];
+        box.querySelector(`#${ID}_wand_view span`).textContent = `보기: ${v[1]}`;
+    }
+
+    // Shared by the settings panel and the wand menu.
+    function setEnabled(on) {
+        settings().enabled = !!on;
+        saveSettings();
+        const en = document.getElementById(`${ID}_enabled`);
+        if (en) en.checked = !!on;
+        applyBodyClasses();
+    }
+
+    async function setView(v) {
+        settings().view = Number(v);
+        saveSettings();
+        const sel = document.getElementById(`${ID}_view`);
+        if (sel) sel.value = String(v);
+        applyBodyClasses();
+        syncViewHint();
+        await rebuildAll();
+    }
+
     // ---------- settings panel ----------
     function applyBodyClasses() {
         const s = settings();
@@ -991,6 +1049,7 @@
             badge.textContent = s.enabled ? '켜짐' : '꺼짐';
             badge.classList.toggle('rs-badge-off', !s.enabled);
         }
+        syncWand();
     }
 
     const TABS = [['global', '전역'], ['char', '이 봇'], ['chat', '이 채팅']];
@@ -1152,6 +1211,7 @@
                             <label class="checkbox_label"><input id="${ID}_aon" type="checkbox"><span>용어 자동 모으기</span></label>
                             <label class="checkbox_label"><input id="${ID}_son" type="checkbox"><span>문체 지시 쓰기</span></label>
                             <label class="checkbox_label"><input id="${ID}_ron" type="checkbox"><span>인물 말투 자동으로 맞추기</span></label>
+                            <label class="checkbox_label" title="입력창 왼쪽 마법봉 메뉴에 켜기/끄기와 보기 바꾸기를 넣어요"><input id="${ID}_menu" type="checkbox"><span>마법봉 메뉴에 보이기</span></label>
                         </div>
                         <small class="rs-hint">인물 말투: 따로 할 건 없어요. 채팅에서 처음 번역할 때 봇 카드와 로어북을 한 번 읽어(최대 약 1500토큰) 인물마다 반말·존댓말 같은 말투를 적어 두고, 번역할 때 그 글에 나온 인물만 짧게 붙여요. 말버릇은 그 글에서 대사하는 인물(최대 4명)만 붙어요.</small>
                         <small class="rs-hint">${SCOPE_HINT.global}</small>
@@ -1244,7 +1304,7 @@
         const s = settings();
         const en = $id('enabled');
         en.checked = !!s.enabled;
-        en.addEventListener('change', () => { s.enabled = en.checked; saveSettings(); applyBodyClasses(); });
+        en.addEventListener('change', () => setEnabled(en.checked));
 
         const when = $id('when');
         when.value = s.when;
@@ -1257,13 +1317,7 @@
         const view = $id('view');
         view.value = String(s.view);
         syncViewHint();
-        view.addEventListener('change', async () => {
-            s.view = Number(view.value);
-            saveSettings();
-            applyBodyClasses();
-            syncViewHint();
-            await rebuildAll();
-        });
+        view.addEventListener('change', () => setView(view.value));
 
         const max = $id('max');
         max.value = s.maxTokens;
@@ -1311,6 +1365,10 @@
         const ron = $id('ron');
         ron.checked = !!s.refOn;
         ron.addEventListener('change', () => { s.refOn = ron.checked; saveSettings(); refreshScopeUI(); });
+
+        const menuOn = $id('menu');
+        menuOn.checked = !!s.menuOn;
+        menuOn.addEventListener('change', () => { s.menuOn = menuOn.checked; saveSettings(); syncWand(); });
         $id('voice_make').addEventListener('click', async () => {
             if (!s.profile) {
                 toastr.warning('전역 탭에서 번역에 쓸 연결 프로필을 먼저 골라 주세요.', NAME);
@@ -1397,6 +1455,7 @@
             host.insertAdjacentHTML('beforeend', panelHtml());
             bindPanel();
         }
+        if (!installWand()) setTimeout(installWand, 2000);
         applyBodyClasses();
         installButtons();
         document.getElementById('chat')?.addEventListener('click', onChatClick, true);
