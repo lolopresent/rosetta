@@ -1,4 +1,4 @@
-// 🗝 로제타 — translates AI replies line by line, keeps the original text untouched.
+// 🔮 로제타 — translates AI replies line by line, keeps the original text untouched.
 // The chat message (mes) is never changed; only message.extra.display_text is set,
 // so the main AI keeps reading the original language.
 (() => {
@@ -6,19 +6,24 @@
 
     // Rename here only: settings key, card/chat storage key and DOM ids all come from ID.
     const ID = 'rosetta';
-    const NAME = '🗝 로제타';
+    const NAME = '🔮 로제타';
 
     const DEFAULTS = {
         enabled: true,
         when: 'auto',          // 'auto' | 'button'
         target: 'ko',
         profile: '',
-        view: 1,               // 1..4, see VIEWS
+        view: 1,               // 1..5, see VIEWS
         maxTokens: 4096,
         glossaryOn: true,
+        autoGlossary: true,    // collect names and terms automatically into this chat's glossary
         styleOn: true,
-        glossaryWhere: 'char', // 'char' | 'chat'
-        styleWhere: 'char',
+        glossary: '',          // global glossary (all bots)
+        style: '',             // global style notes (all bots)
+        guidePreset: 'full',   // 'full' | 'short' | 'custom'
+        guide: '',             // custom translation guidance (guidePreset 'custom')
+        tab: 'global',         // last open settings tab
+        refOn: true,           // make one short voice summary per chat from the bot card + lorebook
     };
 
     const LANGS = {
@@ -214,7 +219,9 @@
 
     const isTranslated = (msg) => typeof msg?.extra?.display_text === 'string' && msg.extra.display_text.includes('class="rs-l');
 
-    // ---------- glossary & style (per bot / per chat) ----------
+    // ---------- glossary & style (global / per bot / per chat) ----------
+    const SCOPES = ['global', 'char', 'chat'];
+
     function canUseChar() {
         const c = ctx();
         return !c.groupId && c.characterId !== undefined && c.characterId !== null && !!c.characters?.[c.characterId];
@@ -222,6 +229,10 @@
 
     function readScope(where) {
         const c = ctx();
+        if (where === 'global') {
+            const s = settings();
+            return { glossary: s.glossary, style: s.style };
+        }
         if (where === 'char') {
             if (!canUseChar()) return {};
             return c.characters[c.characterId]?.data?.extensions?.[ID] ?? {};
@@ -231,6 +242,11 @@
 
     async function writeScope(where, patch) {
         const c = ctx();
+        if (where === 'global') {
+            Object.assign(settings(), patch);
+            saveSettings();
+            return true;
+        }
         if (where === 'char') {
             if (!canUseChar()) return false;
             const next = { ...readScope('char'), ...patch };
@@ -255,39 +271,385 @@
     function currentGlossary() {
         const s = settings();
         if (!s.glossaryOn) return new Map();
-        // bot terms first, chat terms win on conflict
-        return new Map([...parseGlossary(readScope('char').glossary), ...parseGlossary(readScope('chat').glossary)]);
+        // auto < global < bot < chat: typed entries beat collected ones, the narrower scope wins
+        const auto = parseGlossary(ctx().chatMetadata?.[ID]?.autoGlossary);
+        return new Map([...auto, ...SCOPES.flatMap((w) => [...parseGlossary(readScope(w).glossary)])]);
     }
 
     function currentStyle() {
         const s = settings();
-        if (!s.styleOn) return '';
-        const chat = String(readScope('chat').style ?? '').trim();
-        return chat || String(readScope('char').style ?? '').trim();
+        if (!s.styleOn) return [];
+        return SCOPES.map((w) => String(readScope(w).style ?? '').trim()).filter(Boolean);
+    }
+
+    // ---------- story reference (bot card + lorebook) ----------
+    let lastLore = [];            // lorebook entries ST activated for the latest generation
+
+    const clip = (t, n) => {
+        t = String(t ?? '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+        return t.length > n ? `${t.slice(0, n).trimEnd()}…` : t;
+    };
+
+    function findChar(msg) {
+        const c = ctx();
+        const list = c.characters ?? [];
+        if (msg?.original_avatar) {
+            const hit = list.find((x) => x?.avatar === msg.original_avatar);
+            if (hit) return hit;
+        }
+        if (canUseChar()) return list[c.characterId];
+        return list.find((x) => x?.name === msg?.name) ?? null;
+    }
+
+    function cardText(ch, budget) {
+        if (!ch) return '';
+        const c = ctx();
+        const pick = (k) => ch.data?.[k] || ch[k] || '';
+        const fill = (t) => String(t ?? '').replace(/{{char}}/gi, ch.name).replace(/{{user}}/gi, c.name1 ?? 'User');
+        const parts = [`Character: ${ch.name}. The user's character is ${c.name1 ?? 'User'}.`];
+        const personality = clip(fill(pick('personality')), Math.round(budget * 0.25));
+        if (personality) parts.push(`Personality: ${personality}`);
+        const examples = clip(fill(pick('mes_example').replace(/<START>/gi, '').trim()), Math.round(budget * 0.4));
+        if (examples) parts.push(`Example dialogue:\n${examples}`);
+        const used = parts.join('\n').length;
+        const desc = clip(fill(pick('description')), Math.max(0, budget - used - 20));
+        if (desc) parts.push(`Description: ${desc}`);
+        return parts.length > 1 ? parts.join('\n') : '';
+    }
+
+    function loreText(text, budget) {
+        if (budget < 80 || !lastLore.length) return '';
+        const low = String(text ?? '').toLowerCase();
+        const hits = (e) => (Array.isArray(e.key) ? e.key : []).some((k) => k && low.includes(String(k).toLowerCase()));
+        // entries whose keys appear in this message first, then the rest
+        const sorted = [...lastLore].sort((a, b) => Number(hits(b)) - Number(hits(a)));
+        const out = [];
+        let left = budget;
+        for (const e of sorted) {
+            if (left < 80) break;
+            const title = clip(e.comment || (Array.isArray(e.key) ? e.key[0] : '') || 'entry', 40);
+            const body = clip(e.content, Math.min(400, left - title.length - 4));
+            if (!body) continue;
+            const line = `[${title}] ${body}`;
+            out.push(line);
+            left -= line.length + 1;
+        }
+        return out.length ? `Lore:\n${out.join('\n')}` : '';
+    }
+
+    // ---------- auto glossary + per-character voice notes ----------
+    // Both come back as short tags: <g>source = translation</g> for terms and <v>Name = how they talk</v> for
+    // characters, from the one-time card reading and as a tail on normal translations. The tags are stripped
+    // from the reply and saved in chatMetadata.rosetta: autoGlossary (text lines) and voices ([{name, level, note}]).
+    // A voice tag reads "Name = speech level | quirks". Every character named in the text being translated gets
+    // its speech level (a few tokens); only characters who speak in it also get their quirks, with a cap.
+    const AUTO_MAX = 300;
+    const VOICE_MAX_ROWS = 80;
+    const VOICE_TAG_MAX = 30;       // named characters sent with their speech level
+    const VOICE_FLAVOR_MAX = 4;     // speakers sent with their quirks too
+    const VOICE_SEND_CHARS = 1200;
+    const QUOTE_MARK_RE = /["“”„«»「」『』＂〝〞]/;
+    const VOICE_SOURCE_CHARS = 4500;
+    const TAG_RE = /<([gv])>\s*([^<]*?)\s*<\/\1>/gi;
+    const voiceJobs = new Map();      // chatId -> Promise
+    const voiceFailed = new Set();    // chatIds whose card reading failed this session
+
+    function takeTags(text) {
+        const terms = [];
+        const voices = [];
+        const rest = String(text ?? '').replace(TAG_RE, (_, kind, body) => {
+            const m = body.match(/^(.+?)\s*(?:=|->|→)\s*(.+)$/);
+            if (m) (kind.toLowerCase() === 'g' ? terms : voices).push([m[1].trim(), m[2].trim()]);
+            return '';
+        });
+        return { rest, terms, voices };
+    }
+
+    function chatMeta() {
+        return ctx().chatMetadata?.[ID] ?? {};
+    }
+
+    function setChatMeta(patch) {
+        const c = ctx();
+        if (!c.chatMetadata) return false;
+        c.chatMetadata[ID] = { ...(c.chatMetadata[ID] ?? {}), ...patch };
+        c.saveMetadataDebounced();
+        return true;
+    }
+
+    // Every glossary entry, even when 용어집 쓰기 is off (used to avoid collecting duplicates).
+    function currentGlossaryAll() {
+        const auto = parseGlossary(chatMeta().autoGlossary);
+        return new Map([...auto, ...SCOPES.flatMap((w) => [...parseGlossary(readScope(w).glossary)])]);
+    }
+
+    // Adds terms that are new, really appear in the source text and were not deleted by the reader.
+    function addAutoTerms(terms, sourceText) {
+        if (!settings().autoGlossary || !terms.length || !ctx().chatMetadata) return 0;
+        const meta = chatMeta();
+        const known = new Set([...currentGlossaryAll().keys()].map((k) => k.toLowerCase()));
+        const skip = new Set((meta.autoSkip ?? []).map((k) => String(k).toLowerCase()));
+        const low = String(sourceText ?? '').toLowerCase();
+        const lines = String(meta.autoGlossary ?? '').split('\n').filter((l) => l.trim());
+        let added = 0;
+        for (const [src, dst] of terms) {
+            const k = src.toLowerCase();
+            if (!src || !dst || src.length > 60 || dst.length > 60 || src === dst) continue;
+            if (known.has(k) || skip.has(k) || !low.includes(k)) continue;
+            if (lines.length >= AUTO_MAX) break;
+            lines.push(`${src} = ${dst}`);
+            known.add(k);
+            added++;
+        }
+        if (added) {
+            setChatMeta({ autoGlossary: lines.join('\n') });
+            renderRows('chat', 'glossary');
+        }
+        return added;
+    }
+
+    // "반말 | 말끝을 흐림" -> level + note. Without a "|", a short answer is taken as the level.
+    function splitVoice(body) {
+        const t = String(body ?? '').trim();
+        const i = t.search(/[|｜]/);
+        if (i >= 0) return { level: clip(t.slice(0, i).trim(), 20), note: clip(t.slice(i + 1).trim(), 120) };
+        if (t.length <= 8 && !/[,，.;]/.test(t)) return { level: t, note: '' };
+        return { level: '', note: clip(t, 120) };
+    }
+
+    const nameKeys = (name) => String(name ?? '').split(/[,，、/]/).map((x) => x.trim()).filter(Boolean);
+
+    function getVoices() {
+        const v = chatMeta().voices;
+        if (!Array.isArray(v)) return [];
+        // Rows saved by 1.1 previews had only {name, note}.
+        return v.filter((x) => x && (x.name || x.note || x.level))
+            .map((x) => ({ name: String(x.name ?? ''), level: String(x.level ?? ''), note: String(x.note ?? '') }));
+    }
+
+    // Adds a row for each character that is new, named in the source and not deleted by the reader.
+    function addVoices(list, sourceText) {
+        if (!settings().refOn || !list.length || !ctx().chatMetadata) return 0;
+        const voices = getVoices();
+        const known = new Set(voices.flatMap((v) => nameKeys(v.name)).map((k) => k.toLowerCase()));
+        const skip = new Set((chatMeta().voiceSkip ?? []).map((k) => String(k).toLowerCase()));
+        const low = String(sourceText ?? '').toLowerCase();
+        let added = 0;
+        let filled = 0;
+        for (const [name, body] of list) {
+            const keys = nameKeys(name);
+            const { level, note } = splitVoice(body);
+            if (!keys.length || !(level || note) || keys.some((k) => k.length > 40)) continue;
+            if (keys.some((k) => skip.has(k.toLowerCase()))) continue;
+            if (keys.some((k) => known.has(k.toLowerCase()))) {
+                // Fill a missing level or note on a row we already have; never overwrite.
+                const row = voices.find((v) => nameKeys(v.name).some((k) => keys.some((n) => n.toLowerCase() === k.toLowerCase())));
+                if (row && !row.level && level) { row.level = level; filled++; }
+                if (row && !row.note && note) { row.note = note; filled++; }
+                continue;
+            }
+            if (!keys.some((k) => low.includes(k.toLowerCase()))) continue;
+            if (voices.length >= VOICE_MAX_ROWS) break;
+            voices.push({ name: keys.join(', '), level, note });
+            keys.forEach((k) => known.add(k.toLowerCase()));
+            added++;
+        }
+        if (added || filled) {
+            setChatMeta({ voices });
+            renderRows('chat', 'voice');
+        }
+        return added;
+    }
+
+    // Who has dialogue in this text: the message's own speaker, plus names that appear on a line with a quote mark.
+    function speakersIn(text, speaker) {
+        const quoted = String(text ?? '').split('\n').filter((l) => QUOTE_MARK_RE.test(l)).join('\n').toLowerCase();
+        const sp = String(speaker ?? '').trim().toLowerCase();
+        return (keys) => keys.some((k) => {
+            const low = k.toLowerCase();
+            return low === sp || quoted.includes(low);
+        });
+    }
+
+    // Speech level for every character named in this text; quirks only for those who speak in it. Capped.
+    function pickVoices(text, speaker) {
+        if (!settings().refOn) return '';
+        const low = `${text}\n${speaker ?? ''}`.toLowerCase();
+        const speaks = speakersIn(text, speaker);
+        const named = getVoices()
+            .map((v) => ({ ...v, keys: nameKeys(v.name) }))
+            .filter((v) => v.keys.length && v.keys.some((k) => low.includes(k.toLowerCase())));
+        // Speakers first so they keep their quirks when the cap bites.
+        named.sort((a, b) => Number(speaks(b.keys)) - Number(speaks(a.keys)));
+        const out = [];
+        let used = 0;
+        let flavors = 0;
+        for (const v of named) {
+            if (out.length >= VOICE_TAG_MAX) break;
+            const level = v.level.trim();
+            const note = v.note.trim();
+            const withNote = note && speaks(v.keys) && flavors < VOICE_FLAVOR_MAX;
+            if (!level && !withNote) continue;
+            const line = `- ${v.keys[0]}: ${[level, withNote ? note : ''].filter(Boolean).join('; ')}`;
+            if (used + line.length > VOICE_SEND_CHARS) break;
+            out.push(line);
+            used += line.length + 1;
+            if (withNote) flavors++;
+        }
+        return out.join('\n');
+    }
+
+    function groupMembers() {
+        const c = ctx();
+        if (!c.groupId) return [];
+        const g = (c.groups ?? []).find((x) => x?.id === c.groupId);
+        return (g?.members ?? []).map((a) => (c.characters ?? []).find((ch) => ch?.avatar === a)).filter(Boolean);
+    }
+
+    function lastBotMessage() {
+        const chat = ctx().chat ?? [];
+        for (let i = chat.length - 1; i >= 0; i--) if (chat[i] && !chat[i].is_user && !chat[i].is_system) return chat[i];
+        return null;
+    }
+
+    function voiceSource(msg) {
+        const chars = groupMembers().slice(0, 6);
+        if (!chars.length) {
+            const ch = findChar(msg);
+            if (ch) chars.push(ch);
+        }
+        const per = Math.floor((VOICE_SOURCE_CHARS * 0.75) / Math.max(1, chars.length));
+        const cards = chars.map((ch) => cardText(ch, per)).filter(Boolean);
+        const used = cards.join('\n\n').length;
+        const lore = loreText(msg?.mes, VOICE_SOURCE_CHARS - used);
+        return [...cards, lore].filter(Boolean).join('\n\n');
+    }
+
+    function voicePrompt(langName) {
+        return [
+            `You prepare notes for a translator who turns roleplay fiction into ${langName}.`,
+            `From the character cards and lore below, list each named character (at most 30), one per line as <v>Name = speech level | quirks</v>. Speech level: the register they use, 1-3 words in ${langName}. Quirks: verbal tics, sentence endings, how they address others, at most 12 words in ${langName}; leave empty if nothing stands out. Write the name exactly as spelled in the source; other names or nicknames may follow, separated by commas, before the = sign.`,
+            `Then list up to 20 names, forms of address and in-world terms, one per line as <g>source = ${langName} form</g>, with the source spelling exactly.`,
+            'Output only these lines.',
+        ].join('\n');
+    }
+
+    // Reads the bot card(s) and active lorebook once and collects voice rows and terms.
+    async function readCards(msg, s) {
+        const src = voiceSource(msg);
+        if (!src.trim()) return null;
+        const service = ctx().ConnectionManagerRequestService;
+        if (!service) return null;
+        const langName = LANGS[s.target]?.en ?? 'Korean';
+        const res = await service.sendRequest(
+            s.profile,
+            [
+                { role: 'system', content: voicePrompt(langName) },
+                { role: 'user', content: `<source>\n${src}\n</source>` },
+            ],
+            1200,
+            { includePreset: false, includeInstruct: false },
+            { temperature: 0.2 },
+        );
+        const raw = String((typeof res === 'string' ? res : res?.content) ?? '')
+            .replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '');
+        const { terms, voices } = takeTags(raw);
+        return { voices: addVoices(voices, src), terms: addAutoTerms(terms, src) };
+    }
+
+    // Runs the card reading the first time a chat is translated. force = the 카드 다시 읽기 button.
+    async function ensureVoice(msg, s, { force = false, quiet = true } = {}) {
+        if (!s.refOn) return null;
+        const c = ctx();
+        const chatId = c.getCurrentChatId?.();
+        if (!c.chatMetadata || !chatId) return null;
+        if (!force && (chatMeta().voiceMade || voiceFailed.has(chatId))) return null;
+        if (voiceJobs.has(chatId)) return voiceJobs.get(chatId);
+        const job = (async () => {
+            setVoiceBusy(true);
+            try {
+                const got = await readCards(msg, s);
+                if (ctx().getCurrentChatId?.() !== chatId) return null;
+                if (!got) {
+                    if (!quiet) toastr.info('봇 카드나 로어북에서 읽을 내용이 없어요.', NAME);
+                    return null;
+                }
+                voiceFailed.delete(chatId);
+                setChatMeta({ voiceMade: true });
+                return got;
+            } catch (e) {
+                console.error(`[${ID}] card reading failed`, e);
+                voiceFailed.add(chatId);
+                if (!quiet) toastr.error(`카드를 못 읽었어요: ${errorText(e)}`, NAME);
+                return null;
+            } finally {
+                voiceJobs.delete(chatId);
+                setVoiceBusy(false);
+            }
+        })();
+        voiceJobs.set(chatId, job);
+        return job;
+    }
+
+    function setVoiceBusy(on) {
+        const i = document.querySelector(`#${ID}_voice_make i`);
+        if (i) i.classList.toggle('fa-spin', on);
     }
 
     // ---------- translation request ----------
-    // Short per-language hints (only the target's line is sent).
-    const LANG_TIPS = {
-        Korean: 'Korean: keep each character\'s casual (banmal) or polite (jondaetmal) speech consistent; drop needless he/she pronouns and stiff passives.',
-        Japanese: 'Japanese: keep each character\'s speech style (polite or casual, first-person pronoun) consistent.',
+    // Translation guidance presets (settings: 기본 번역 지시문). The reply-format rules in buildSystemPrompt stay fixed.
+    const GUIDE_PRESETS = {
+        full: [
+            'Translate like a novelist writing natively in the target language, not word for word.',
+            'Keep every fact, name, action and the order of events. Never add, drop, soften or summarize. No notes or comments.',
+            'Narration: smooth prose in the source\'s tense and point of view. Dialogue: natural spoken forms; keep interjections, stammers, cut-offs and emphasis.',
+            'Give each character one consistent register and one way of addressing each person; do not flatten voices.',
+            'Reorder clauses into natural order and avoid translationese (needless pronouns, stiff passives). Carry idioms, jokes, curses, sound effects and titles over by their effect, in native forms.',
+            'Render names and recurring terms the same way every time. Leave code, URLs and anything you are unsure of as in the source.',
+        ].join('\n'),
+        short: [
+            'Keep every fact, name and the order of events; never add or drop content. Write the way a native novelist would, not word for word: carry idioms, jokes, sound effects and terms of address over by their effect.',
+            'Keep each speaker\'s voice and politeness level the same from line to line. Leave names, code and anything you are unsure of as in the source. No notes or explanations.',
+        ].join('\n'),
     };
-    function buildSystemPrompt(langName, glossary, style) {
+    const DEFAULT_GUIDE = GUIDE_PRESETS.full;
+
+    // Per-language hints (only the target's line is sent).
+    const LANG_TIPS = {
+        Korean: 'Korean: fix a speech level per character and relationship (banmal, haeyo-che, hasipsio-che, archaic hao-che) and keep it. Drop subjects and he/she where clear. Narration in -da style. Native onomatopoeia and mimetic words.',
+        Japanese: 'Japanese specifics: keep each character\'s speech style (polite or casual, first-person pronoun) consistent.',
+    };
+
+    function currentGuide() {
+        const s = settings();
+        if (s.guidePreset === 'custom') return String(s.guide ?? '').trim() || DEFAULT_GUIDE;
+        return GUIDE_PRESETS[s.guidePreset] ?? DEFAULT_GUIDE;
+    }
+
+    function buildSystemPrompt(langName, glossary, styles, ref = '') {
         const parts = [
             `Translate each <s> segment of roleplay fiction into ${langName}.`,
             'Reply only with lines of the form <s id="N">translation</s>, same ids, one line each. Never merge, split or skip segments.',
             'Keep Markdown markers, HTML tags, {{macros}} and quotation marks. Copy segments that need no translation unchanged.',
-            'Keep every fact, name and the order of events; never add or drop content. Write the way a native novelist would, not word for word: carry idioms, jokes, sound effects and terms of address over by their effect.',
-            'Keep each speaker\'s voice and politeness level the same from line to line. Leave names, code and anything you are unsure of as in the source. No notes or explanations.',
+            currentGuide(),
         ];
         const tip = LANG_TIPS[langName];
         if (tip) parts.push(tip);
+        if (ref) {
+            parts.push('How these characters talk: speech level; quirks for those speaking here. Keep it; do not copy these notes into the reply:');
+            parts.push(ref);
+        }
         if (glossary.size) {
             parts.push('Glossary (use these):');
             for (const [src, dst] of glossary) parts.push(`- ${src} => ${dst}`);
         }
-        if (style) {
-            parts.push(`Reader's style instructions: ${style}`);
+        const tail = [];
+        if (settings().autoGlossary) tail.push('<g>source = translation</g> per name or term not in the glossary');
+        if (settings().refOn) tail.push(`<v>Name = speech level | quirks, few ${langName} words</v> per character not noted above`);
+        if (tail.length) parts.push(`After all segments, add only new items, one per line: ${tail.join('; ')}.`);
+        if (styles.length) {
+            parts.push('Reader\'s notes on tone and wording (later notes win; the reply format above still applies):');
+            for (const st of styles) parts.push(st);
         }
         return parts.join('\n');
     }
@@ -311,13 +673,13 @@
         return out;
     }
 
-    async function sendOnce(bodies, s) {
+    async function sendOnce(bodies, s, ref = '') {
         const c = ctx();
         const service = c.ConnectionManagerRequestService;
         if (!service) throw new Error('이 실리태번 버전에는 연결 프로필 기능이 없어요.');
         const langName = LANGS[s.target]?.en ?? 'Korean';
         const joined = bodies.join('\n');
-        const system = buildSystemPrompt(langName, pickGlossary(currentGlossary(), joined), currentStyle());
+        const system = buildSystemPrompt(langName, pickGlossary(currentGlossary(), joined), currentStyle(), ref);
         const user = bodies.map((b, i) => `<s id="${i + 1}">${b}</s>`).join('\n');
         const messages = [
             { role: 'system', content: system },
@@ -330,13 +692,15 @@
             { includePreset: false, includeInstruct: false },
             { temperature: 0.3 },
         );
-        const content = typeof res === 'string' ? res : res?.content;
-        const got = parseReply(content);
+        const { rest, terms, voices } = takeTags(typeof res === 'string' ? res : res?.content);
+        if (terms.length) addAutoTerms(terms, joined);
+        if (voices.length) addVoices(voices, joined);
+        const got = parseReply(rest);
         return bodies.map((_, i) => got.get(i + 1));
     }
 
     // Translates a list of line bodies; missing lines get one more request with just those lines.
-    async function translateBodies(bodies, s) {
+    async function translateBodies(bodies, s, ref = '') {
         const results = new Array(bodies.length);
         const batches = [];
         let cur = [];
@@ -353,11 +717,11 @@
         if (cur.length) batches.push(cur);
 
         for (const batch of batches) {
-            const first = await sendOnce(batch.map((i) => bodies[i]), s);
+            const first = await sendOnce(batch.map((i) => bodies[i]), s, ref);
             batch.forEach((i, j) => { results[i] = first[j]; });
             const missing = batch.filter((i) => !results[i]);
             if (missing.length) {
-                const retry = await sendOnce(missing.map((i) => bodies[i]), s);
+                const retry = await sendOnce(missing.map((i) => bodies[i]), s, ref);
                 missing.forEach((i, j) => { results[i] = retry[j]; });
             }
         }
@@ -416,7 +780,7 @@
         const msg = c.chat?.[id];
         if (!canTranslate(msg)) return;
         if (!s.profile) {
-            if (!quiet) toastr.warning('확장 설정의 🗝 로제타 칸에서 번역에 쓸 연결 프로필을 먼저 골라 주세요.', NAME);
+            if (!quiet) toastr.warning('확장 설정의 🔮 로제타 칸에서 번역에 쓸 연결 프로필을 먼저 골라 주세요.', NAME);
             return;
         }
         if (busy.has(id)) return;
@@ -439,7 +803,7 @@
         syncButton(id);
         try {
             if (todo.length) {
-                const out = await translateBodies(todo.map((l) => l.body), s);
+                const out = await translateBodies(todo.map((l) => l.body), s, (await ensureVoice(msg, s), pickVoices(todo.map((l) => l.body).join('\n'), msg.name)));
                 todo.forEach((l, i) => { if (out[i]) cache[l.key] = out[i]; });
                 const failed = out.filter((x) => !x).length;
                 if (failed && !quiet) toastr.warning(`${failed}줄은 번역이 안 와서 원문 그대로 뒀어요. 🔄 다시 번역으로 한 번 더 해 볼 수 있어요.`, NAME);
@@ -495,7 +859,7 @@
         return '<div class="mes_button rs-btn fa-solid fa-language" title="번역하기"></div>';
     }
     function redoHtml() {
-        return '<div class="mes_button rs-redo fa-solid fa-rotate" title="🗝 처음부터 다시 번역"></div>';
+        return '<div class="mes_button rs-redo fa-solid fa-rotate" title="🔮 처음부터 다시 번역"></div>';
     }
 
     function addButtonsTo(root) {
@@ -583,6 +947,7 @@
 
     function onChatChanged() {
         flipped.clear();
+        lastLore = [];
         busy.clear();
         installButtons();
         refreshScopeUI();
@@ -628,18 +993,125 @@
         }
     }
 
+    const TABS = [['global', '전역'], ['char', '이 봇'], ['chat', '이 채팅']];
+    const SCOPE_HINT = {
+        global: '모든 봇과 채팅에 써요.',
+        char: '이 봇의 모든 채팅에 써요. 전역과 겹치면 이 봇 쪽이 이겨요.',
+        chat: '지금 채팅에만 써요. 겹치면 이 채팅 쪽이 가장 우선이에요.',
+    };
+
+    const escAttr = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+
+    function rowHtml(kind, k = '', v = '', auto = false) {
+        const ph = kind === 'voice' ? ['이름 (별명은 쉼표로)', '말투 (예: 반말, 말끝을 흐림)'] : ['원문', '번역'];
+        return `<div class="rs-pair${auto ? ' rs-auto' : ''}" data-auto="${auto ? 1 : 0}">`
+            + `<input class="text_pole rs-k" value="${escAttr(k)}" placeholder="${ph[0]}">`
+            + `<span class="rs-arrow">${kind === 'voice' ? '·' : '→'}</span>`
+            + `<input class="text_pole rs-v" value="${escAttr(v)}" placeholder="${ph[1]}">`
+            + (auto ? '<span class="rs-tag" title="번역하다 자동으로 모은 거예요">자동</span>' : '')
+            + '<button type="button" class="rs-x" title="지우기"><i class="fa-solid fa-xmark"></i></button></div>';
+    }
+
+    function voiceRowHtml(name = '', level = '', note = '') {
+        return '<div class="rs-pair rs-voice" data-auto="0">'
+            + `<input class="text_pole rs-k" value="${escAttr(name)}" placeholder="이름">`
+            + `<input class="text_pole rs-l" value="${escAttr(level)}" placeholder="반말·존댓말">`
+            + `<input class="text_pole rs-v" value="${escAttr(note)}" placeholder="말버릇 (대사할 때만 보내요)">`
+            + '<button type="button" class="rs-x" title="지우기"><i class="fa-solid fa-xmark"></i></button></div>';
+    }
+
+    function listHtml(where, kind) {
+        return `<div class="rs-list" data-scope="${where}" data-kind="${kind}"></div>`
+            + `<button type="button" class="menu_button rs-add" data-scope="${where}" data-kind="${kind}"><i class="fa-solid fa-plus"></i><span>추가</span></button>`;
+    }
+
+    function scopeBoxes(where, middle = '') {
+        const gHint = where === 'chat' ? '원문 → 번역 한 줄씩. "자동" 표시는 번역하다 모은 거예요' : '원문 → 번역 한 줄씩';
+        return `
+                    <div class="rs-field">
+                        <label>용어집 <small>${gHint}</small></label>
+                        ${listHtml(where, 'glossary')}
+                    </div>${middle}
+                    <div class="rs-field">
+                        <label for="${ID}_s_${where}">문체 지시 <small>번역 말투를 짧게</small></label>
+                        <textarea id="${ID}_s_${where}" class="text_pole" data-scope="${where}" data-field="style" rows="2" placeholder="예) 대사는 구어체 반말로, 서술은 웹소설처럼 담담하게"></textarea>
+                    </div>`;
+    }
+
+    // Character voices work by themselves; the rows sit folded away for fixing only.
+    function voiceBox() {
+        return `
+                    <details class="rs-more rs-voices">
+                        <summary>인물 말투 (자동) <span id="${ID}_voice_count" class="rs-count"></span></summary>
+                        <small id="${ID}_voice_note" class="rs-hint"></small>
+                        <div class="rs-list" data-scope="chat" data-kind="voice"></div>
+                        <div class="rs-row">
+                            <button type="button" class="menu_button rs-add" data-scope="chat" data-kind="voice"><i class="fa-solid fa-plus"></i><span>추가</span></button>
+                            <button type="button" id="${ID}_voice_make" class="menu_button menu_button_icon" title="봇 카드·로어북을 다시 읽고 빠진 인물과 용어 채우기"><i class="fa-solid fa-rotate"></i><span>카드 다시 읽기</span></button>
+                        </div>
+                    </details>`;
+    }
+
+    // Draws the rows of one list from storage (skipped while the reader is typing in it).
+    function renderRows(where, kind) {
+        const list = document.querySelector(`#${ID}_settings .rs-list[data-scope="${where}"][data-kind="${kind}"]`);
+        if (!list || list.contains(document.activeElement)) return;
+        let html = '';
+        if (kind === 'voice') {
+            const voices = getVoices();
+            html = voices.map((v) => voiceRowHtml(v.name, v.level, v.note)).join('');
+            const count = document.getElementById(`${ID}_voice_count`);
+            if (count) count.textContent = voices.length ? `${voices.length}명` : '';
+        } else {
+            html = [...parseGlossary(readScope(where).glossary)].map(([k, v]) => rowHtml('glossary', k, v)).join('');
+            if (where === 'chat') html += [...parseGlossary(chatMeta().autoGlossary)].map(([k, v]) => rowHtml('glossary', k, v, true)).join('');
+        }
+        list.innerHTML = html;
+        const off = where === 'char' && !canUseChar();
+        list.querySelectorAll('input, button').forEach((el) => { el.disabled = off; });
+        const add = document.querySelector(`#${ID}_settings .rs-add[data-scope="${where}"][data-kind="${kind}"]`);
+        if (add) add.disabled = off;
+    }
+
+    function readRows(list) {
+        return [...list.querySelectorAll('.rs-pair')].map((r) => ({
+            k: r.querySelector('.rs-k').value.trim(),
+            v: r.querySelector('.rs-v').value.trim(),
+            l: r.querySelector('.rs-l')?.value.trim() ?? '',
+            auto: r.dataset.auto === '1',
+        }));
+    }
+
+    // Saves one list back to storage. Deleted collected rows are remembered so they are not collected again.
+    async function saveRows(list) {
+        const { scope, kind } = list.dataset;
+        const rows = readRows(list).filter((r) => r.k);
+        if (kind === 'voice') {
+            const before = getVoices().flatMap((v) => nameKeys(v.name));
+            const voices = rows.map((r) => ({ name: r.k, level: r.l, note: r.v }));
+            const now = new Set(voices.flatMap((v) => nameKeys(v.name)).map((k) => k.toLowerCase()));
+            const gone = before.filter((k) => !now.has(k.toLowerCase()));
+            setChatMeta({ voices, voiceSkip: [...new Set([...(chatMeta().voiceSkip ?? []), ...gone])].slice(-300) });
+            return;
+        }
+        const line = (r) => `${r.k} = ${r.v}`;
+        await writeScope(scope, { glossary: rows.filter((r) => !r.auto && r.v).map(line).join('\n') });
+        if (scope === 'chat') {
+            const before = [...parseGlossary(chatMeta().autoGlossary).keys()];
+            const auto = rows.filter((r) => r.auto && r.v);
+            const now = new Set(auto.map((r) => r.k.toLowerCase()));
+            const gone = before.filter((k) => !now.has(k.toLowerCase()));
+            setChatMeta({
+                autoGlossary: auto.map(line).join('\n'),
+                autoSkip: [...new Set([...(chatMeta().autoSkip ?? []), ...gone])].slice(-500),
+            });
+        }
+    }
+
     function panelHtml() {
         const langOpts = Object.entries(LANGS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
-        const viewOpts = VIEWS.map(([v, title, desc]) => `
-                        <label class="rs-view">
-                            <input type="radio" name="${ID}_view" value="${v}">
-                            <span class="rs-view-text"><b>${title}</b><small>${desc}</small></span>
-                        </label>`).join('');
-        const seg = (field) => `
-                            <div class="rs-seg" data-field="${field}" title="어디에 저장할까요?">
-                                <button type="button" data-where="char">이 봇</button>
-                                <button type="button" data-where="chat">이 채팅</button>
-                            </div>`;
+        const viewOpts = VIEWS.map(([v, title]) => `<option value="${v}">${title}</option>`).join('');
+        const tabs = TABS.map(([k, label]) => `<button type="button" class="rs-tab" data-tab="${k}">${label}</button>`).join('');
         return `
         <div id="${ID}_settings" class="extension_settings rs-panel">
             <div class="inline-drawer">
@@ -648,62 +1120,76 @@
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                 </div>
                 <div class="inline-drawer-content rs-body">
-                    <section class="rs-sec">
-                        <label class="checkbox_label rs-main-toggle"><input id="${ID}_enabled" type="checkbox"><span>로제타 켜기</span></label>
+                    <div class="rs-top">
+                        <label class="checkbox_label"><input id="${ID}_enabled" type="checkbox"><span>켜기</span></label>
+                        <select id="${ID}_when" class="text_pole" title="언제 번역할까요?">
+                            <option value="auto">AI 답이 오면 자동 번역</option>
+                            <option value="button">번역 버튼 누를 때만</option>
+                        </select>
+                    </div>
 
-                        <div class="rs-field">
-                            <label for="${ID}_when">언제 번역할까요?</label>
-                            <select id="${ID}_when" class="text_pole">
-                                <option value="auto">AI 답이 오면 바로 자동으로</option>
-                                <option value="button">번역 버튼을 누를 때만</option>
-                            </select>
+                    <div class="rs-tabs" role="tablist">${tabs}</div>
+
+                    <div class="rs-pane" data-pane="global">
+                        <div class="rs-grid">
+                            <div class="rs-field">
+                                <label for="${ID}_target">번역할 말</label>
+                                <select id="${ID}_target" class="text_pole">${langOpts}</select>
+                            </div>
+                            <div class="rs-field">
+                                <label for="${ID}_view">보기 방식</label>
+                                <select id="${ID}_view" class="text_pole">${viewOpts}</select>
+                            </div>
                         </div>
-
+                        <small id="${ID}_view_hint" class="rs-hint"></small>
                         <div class="rs-field">
-                            <label for="${ID}_target">어떤 말로 바꿀까요?</label>
-                            <select id="${ID}_target" class="text_pole">${langOpts}</select>
-                            <small>원문 언어는 알아서 알아봐요. 이미 이 언어인 줄은 건너뛰어요.</small>
-                        </div>
-
-                        <div class="rs-field">
-                            <label for="${ID}_profile">번역에 쓸 연결 프로필</label>
+                            <label for="${ID}_profile">연결 프로필</label>
                             <select id="${ID}_profile" class="text_pole"></select>
-                            <small id="${ID}_profile_note">맨 위 🔌 연결 화면에서 만든 연결 프로필 중에 골라요. 키는 로제타가 따로 저장하지 않아요.</small>
+                            <small id="${ID}_profile_note" class="rs-hint">번역에 쓸 모델이에요. 맨 위 🔌 화면에서 만든 프로필 중에 골라요.</small>
                         </div>
-
-                        <div class="rs-field">
-                            <label for="${ID}_max">한 번에 받을 최대 길이 (토큰)</label>
-                            <input id="${ID}_max" type="number" class="text_pole" min="256" max="32000" step="256">
+                        <div class="rs-checks">
+                            <label class="checkbox_label"><input id="${ID}_gon" type="checkbox"><span>용어집 쓰기</span></label>
+                            <label class="checkbox_label"><input id="${ID}_aon" type="checkbox"><span>용어 자동 모으기</span></label>
+                            <label class="checkbox_label"><input id="${ID}_son" type="checkbox"><span>문체 지시 쓰기</span></label>
+                            <label class="checkbox_label"><input id="${ID}_ron" type="checkbox"><span>인물 말투 자동으로 맞추기</span></label>
                         </div>
-                    </section>
+                        <small class="rs-hint">인물 말투: 따로 할 건 없어요. 채팅에서 처음 번역할 때 봇 카드와 로어북을 한 번 읽어(최대 약 1500토큰) 인물마다 반말·존댓말 같은 말투를 적어 두고, 번역할 때 그 글에 나온 인물만 짧게 붙여요. 말버릇은 그 글에서 대사하는 인물(최대 4명)만 붙어요.</small>
+                        <small class="rs-hint">${SCOPE_HINT.global}</small>
+                        ${scopeBoxes('global')}
+                        <details class="rs-more">
+                            <summary>고급 설정</summary>
+                            <div class="rs-field">
+                                <label for="${ID}_max">한 번에 받을 최대 길이 (토큰)</label>
+                                <input id="${ID}_max" type="number" class="text_pole" min="256" max="32000" step="256">
+                            </div>
+                            <div class="rs-field">
+                                <label for="${ID}_preset">기본 번역 지시문</label>
+                                <div class="rs-row">
+                                    <select id="${ID}_preset" class="text_pole">
+                                        <option value="full">촘촘하게 (권장)</option>
+                                        <option value="short">짧게 (토큰 아끼기)</option>
+                                        <option value="custom">직접 쓰기</option>
+                                    </select>
+                                    <div id="${ID}_guide_reset" class="menu_button menu_button_icon" title="촘촘하게로 되돌리기"><i class="fa-solid fa-rotate-left"></i><span>기본값</span></div>
+                                </div>
+                                <textarea id="${ID}_guide" class="text_pole rs-mono" rows="6"></textarea>
+                                <small class="rs-hint">번역할 때마다 항상 같이 보내는 영어 지시예요. 고쳐 쓰면 '직접 쓰기'로 바뀌어요. 줄 번호 형식 규칙은 따로 붙어서 여기서 다루지 않아요.</small>
+                            </div>
+                        </details>
+                    </div>
 
-                    <section class="rs-sec">
-                        <h4 class="rs-sec-title">보기 방식</h4>
-                        <div class="rs-views">${viewOpts}
+                    <div class="rs-pane" data-pane="char">
+                        <small id="${ID}_char_note" class="rs-hint"></small>
+                        ${scopeBoxes('char')}
+                    </div>
+
+                    <div class="rs-pane" data-pane="chat">
+                        <small class="rs-hint">${SCOPE_HINT.chat}</small>
+                        ${scopeBoxes('chat', voiceBox())}
+                        <div class="rs-actions">
+                            <div id="${ID}_redraw" class="menu_button menu_button_icon"><i class="fa-solid fa-wand-magic-sparkles"></i><span>보기 다시 적용</span></div>
+                            <div id="${ID}_clear" class="menu_button menu_button_icon"><i class="fa-solid fa-eraser"></i><span>이 채팅 번역 지우기</span></div>
                         </div>
-                    </section>
-
-                    <section class="rs-sec">
-                        <div class="rs-sec-head">
-                            <label class="checkbox_label"><input id="${ID}_gon" type="checkbox"><span>용어집</span></label>
-                            ${seg('glossary')}
-                        </div>
-                        <textarea id="${ID}_glossary" class="text_pole" rows="4" placeholder="한 줄에 하나씩: 원문 = 번역&#10;예) Seraphina = 세라피나&#10;Lord = 영주님"></textarea>
-                        <small class="rs-where-note" data-field="glossary"></small>
-                    </section>
-
-                    <section class="rs-sec">
-                        <div class="rs-sec-head">
-                            <label class="checkbox_label"><input id="${ID}_son" type="checkbox"><span>문체 지시</span></label>
-                            ${seg('style')}
-                        </div>
-                        <textarea id="${ID}_style" class="text_pole" rows="3" placeholder="예) 반말로, 서술은 소설처럼 담담하게"></textarea>
-                        <small class="rs-where-note" data-field="style"></small>
-                    </section>
-
-                    <div class="rs-actions">
-                        <div id="${ID}_redraw" class="menu_button menu_button_icon"><i class="fa-solid fa-wand-magic-sparkles"></i><span>보기 방식 다시 적용</span></div>
-                        <div id="${ID}_clear" class="menu_button menu_button_icon"><i class="fa-solid fa-eraser"></i><span>이 채팅 번역 지우기</span></div>
                     </div>
                 </div>
             </div>
@@ -714,34 +1200,44 @@
         return document.getElementById(`${ID}_${suffix}`);
     }
 
+    function showTab(tab) {
+        const root = $id('settings');
+        if (!root) return;
+        root.querySelectorAll('.rs-tab').forEach((b) => b.classList.toggle('rs-on', b.dataset.tab === tab));
+        root.querySelectorAll('.rs-pane').forEach((p) => p.classList.toggle('rs-shown', p.dataset.pane === tab));
+    }
+
     const scopeTimers = {};
     function refreshScopeUI() {
-        const s = settings();
         const charOk = canUseChar();
-        for (const field of ['glossary', 'style']) {
-            const whereKey = `${field}Where`;
-            let where = s[whereKey];
-            if (where === 'char' && !charOk) where = 'chat';
-            document.querySelectorAll(`#${ID}_settings .rs-seg[data-field="${field}"] button`).forEach((b) => {
-                b.classList.toggle('rs-on', b.dataset.where === where);
-                b.disabled = b.dataset.where === 'char' && !charOk;
-            });
-            const ta = $id(field);
+        for (const where of SCOPES) {
+            const ta = $id(`s_${where}`);
             if (ta) {
-                ta.value = String(readScope(where)[field] ?? '');
-                ta.dataset.where = where;
+                ta.value = String(readScope(where).style ?? '');
+                ta.disabled = where === 'char' && !charOk;
             }
-            const note = document.querySelector(`#${ID}_settings .rs-where-note[data-field="${field}"]`);
-            if (note) {
-                const c = ctx();
-                const charName = charOk ? c.characters[c.characterId]?.name : '';
-                note.textContent = where === 'char'
-                    ? `'${charName}' 캐릭터 카드에 저장돼요. 이 봇의 모든 채팅에 써요.`
-                    : (charOk ? '지금 이 채팅에만 저장돼요.' : '단체 채팅이거나 캐릭터가 없어서 이 채팅에만 저장돼요.');
-                if (field === 'glossary') note.textContent += ' 봇과 채팅 둘 다 있으면 합쳐서 쓰고, 겹치면 채팅 쪽이 이겨요.';
-                if (field === 'style') note.textContent += ' 채팅 쪽에 적은 게 있으면 그걸 써요.';
-            }
+            renderRows(where, 'glossary');
         }
+        renderRows('chat', 'voice');
+        const vn = $id('voice_note');
+        if (vn) {
+            vn.textContent = settings().refOn
+                ? '알아서 채워져요. 틀린 것만 고치면 돼요. 지운 인물은 다시 안 모아요.'
+                : '전역 탭에서 인물 말투가 꺼져 있어서 지금은 안 보내요.';
+        }
+        const note = $id('char_note');
+        if (note) {
+            const c = ctx();
+            note.textContent = charOk
+                ? `'${c.characters[c.characterId]?.name ?? ''}' 캐릭터 카드에 저장돼요. ${SCOPE_HINT.char}`
+                : '단체 채팅이거나 캐릭터가 없어서 봇 설정을 쓸 수 없어요. 이 채팅 탭을 써 주세요.';
+        }
+    }
+
+    function syncViewHint() {
+        const v = VIEWS.find(([n]) => n === Number(settings().view));
+        const hint = $id('view_hint');
+        if (hint && v) hint.textContent = v[2];
     }
 
     function bindPanel() {
@@ -758,6 +1254,17 @@
         target.value = LANGS[s.target] ? s.target : 'ko';
         target.addEventListener('change', () => { s.target = target.value; saveSettings(); });
 
+        const view = $id('view');
+        view.value = String(s.view);
+        syncViewHint();
+        view.addEventListener('change', async () => {
+            s.view = Number(view.value);
+            saveSettings();
+            applyBodyClasses();
+            syncViewHint();
+            await rebuildAll();
+        });
+
         const max = $id('max');
         max.value = s.maxTokens;
         max.addEventListener('change', () => {
@@ -767,44 +1274,97 @@
             saveSettings();
         });
 
-        document.querySelectorAll(`input[name="${ID}_view"]`).forEach((r) => {
-            r.checked = Number(r.value) === Number(s.view);
-            r.addEventListener('change', async () => {
-                if (!r.checked) return;
-                s.view = Number(r.value);
-                saveSettings();
-                applyBodyClasses();
-                await rebuildAll();
-            });
-        });
-
         const gon = $id('gon');
         gon.checked = !!s.glossaryOn;
         gon.addEventListener('change', () => { s.glossaryOn = gon.checked; saveSettings(); });
+        const aon = $id('aon');
+        aon.checked = !!s.autoGlossary;
+        aon.addEventListener('change', () => { s.autoGlossary = aon.checked; saveSettings(); });
+        const rowTimers = new WeakMap();
+        const root2 = $id('settings');
+        root2.addEventListener('input', (e) => {
+            const list = e.target.closest('.rs-list');
+            if (!list) return;
+            clearTimeout(rowTimers.get(list));
+            rowTimers.set(list, setTimeout(() => saveRows(list).catch((er) => console.error(`[${ID}] save rows`, er)), 500));
+        });
+        root2.addEventListener('click', (e) => {
+            const x = e.target.closest('.rs-x');
+            if (x) {
+                const list = x.closest('.rs-list');
+                x.closest('.rs-pair').remove();
+                clearTimeout(rowTimers.get(list));
+                saveRows(list).catch((er) => console.error(`[${ID}] save rows`, er));
+                return;
+            }
+            const add = e.target.closest('.rs-add');
+            if (add && !add.disabled) {
+                const list = root2.querySelector(`.rs-list[data-scope="${add.dataset.scope}"][data-kind="${add.dataset.kind}"]`);
+                list.insertAdjacentHTML('beforeend', add.dataset.kind === 'voice' ? voiceRowHtml() : rowHtml(add.dataset.kind));
+                list.lastElementChild.querySelector('.rs-k').focus();
+            }
+        });
         const son = $id('son');
         son.checked = !!s.styleOn;
         son.addEventListener('change', () => { s.styleOn = son.checked; saveSettings(); });
 
-        document.querySelectorAll(`#${ID}_settings .rs-seg button`).forEach((b) => {
-            b.addEventListener('click', () => {
-                const field = b.closest('.rs-seg').dataset.field;
-                s[`${field}Where`] = b.dataset.where;
-                saveSettings();
-                refreshScopeUI();
-            });
+        const ron = $id('ron');
+        ron.checked = !!s.refOn;
+        ron.addEventListener('change', () => { s.refOn = ron.checked; saveSettings(); refreshScopeUI(); });
+        $id('voice_make').addEventListener('click', async () => {
+            if (!s.profile) {
+                toastr.warning('전역 탭에서 번역에 쓸 연결 프로필을 먼저 골라 주세요.', NAME);
+                return;
+            }
+            const got = await ensureVoice(lastBotMessage(), s, { force: true, quiet: false });
+            if (got) toastr.success(`카드를 다시 읽었어요. 새 인물 ${got.voices}명, 새 용어 ${got.terms}개를 더했어요.`, NAME);
         });
 
-        for (const field of ['glossary', 'style']) {
-            const ta = $id(field);
+        const guide = $id('guide');
+        const preset = $id('preset');
+        const showGuide = () => {
+            if (!['full', 'short', 'custom'].includes(s.guidePreset)) s.guidePreset = 'full';
+            preset.value = s.guidePreset;
+            guide.value = currentGuide();
+        };
+        showGuide();
+        preset.addEventListener('change', () => {
+            s.guidePreset = preset.value;
+            if (s.guidePreset === 'custom' && !String(s.guide ?? '').trim()) s.guide = guide.value;
+            saveSettings();
+            showGuide();
+        });
+        guide.addEventListener('input', () => {
+            s.guidePreset = 'custom';
+            s.guide = guide.value;
+            preset.value = 'custom';
+            saveSettings();
+        });
+        $id('guide_reset').addEventListener('click', () => {
+            s.guidePreset = 'full';
+            saveSettings();
+            showGuide();
+        });
+
+        const root = $id('settings');
+        root.querySelectorAll('.rs-tab').forEach((b) => b.addEventListener('click', () => {
+            s.tab = b.dataset.tab;
+            saveSettings();
+            showTab(s.tab);
+        }));
+        showTab(TABS.some(([k]) => k === s.tab) ? s.tab : 'global');
+
+        root.querySelectorAll('textarea[data-scope]').forEach((ta) => {
             ta.addEventListener('input', () => {
-                clearTimeout(scopeTimers[field]);
-                const where = ta.dataset.where || 'chat';
+                const { scope, field } = ta.dataset;
+                const key = `${scope}_${field}`;
                 const value = ta.value;
-                scopeTimers[field] = setTimeout(() => {
-                    writeScope(where, { [field]: value }).catch((e) => console.error(`[${ID}] save ${field}`, e));
+                clearTimeout(scopeTimers[key]);
+                scopeTimers[key] = setTimeout(() => {
+                    writeScope(scope, { [field]: value }).catch((e) => console.error(`[${ID}] save ${field}`, e));
                 }, 600);
             });
-        }
+        });
 
         $id('redraw').addEventListener('click', () => rebuildAll());
         $id('clear').addEventListener('click', () => clearChat());
@@ -846,6 +1406,7 @@
         c.eventSource.on(et.MESSAGE_UPDATED, onUpdated);
         c.eventSource.on(et.MESSAGE_SWIPED, onSwiped);
         c.eventSource.on(et.CHAT_CHANGED, onChatChanged);
+        if (et.WORLD_INFO_ACTIVATED) c.eventSource.on(et.WORLD_INFO_ACTIVATED, (entries) => { lastLore = Array.isArray(entries) ? entries : []; });
         c.eventSource.on(et.MORE_MESSAGES_LOADED, installButtons);
         c.eventSource.on(et.CHARACTER_MESSAGE_RENDERED, (id) => syncButton(id));
         c.eventSource.on(et.MESSAGE_DELETED, () => { flipped.clear(); installButtons(); });
