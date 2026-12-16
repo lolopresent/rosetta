@@ -1,32 +1,20 @@
-/* 🔮 로제타 — classes inside messages get the "custom-" prefix from SillyTavern's sanitizer */
+/* 📜 로제타 — classes inside messages get the "custom-" prefix from SillyTavern's sanitizer */
 
 /* ---------- in messages ---------- */
 .mes_text .custom-rs-o {
     display: none;
 }
 
-/* 1: original under each translated line, small */
-body.rs-view-1 .mes_text .custom-rs-o {
+/* 원문 병기: the original under each translated line, small */
+body.rs-view-1 .mes_text .custom-rs-o,
+body.rs-view-3 .mes_text .custom-rs-l.custom-rs-miss .custom-rs-o {
     display: block;
     font-size: 0.82em;
     opacity: 0.6;
     margin: 0.1em 0 0.35em;
 }
 
-/* 2 / 4 / 5: tap a line to peek at its original */
-body.rs-tap .mes_text .custom-rs-l {
-    cursor: pointer;
-}
-body.rs-tap .mes_text .custom-rs-l.rs-open .custom-rs-o,
-body.rs-view-4 .mes_text .custom-rs-l.custom-rs-miss .custom-rs-o,
-body.rs-view-5 .mes_text .custom-rs-l.custom-rs-miss .custom-rs-o {
-    display: block;
-    font-size: 0.82em;
-    opacity: 0.6;
-    margin: 0.1em 0 0.35em;
-}
-
-/* 5: original dialogue right after each translated one */
+/* 대사 병기: the original dialogue right after each translated one */
 .mes_text .custom-rs-q {
     font-size: 0.8em;
     opacity: 0.6;
@@ -36,62 +24,75 @@ body.rs-view-5 .mes_text .custom-rs-l.custom-rs-miss .custom-rs-o {
     display: none;
 }
 
-/* message button: show the whole original instead of the translation (any view) */
+/* 📜 pressed: the whole original instead of the translation (any view) */
 .mes.rs-flip .mes_text .custom-rs-t {
     display: none;
 }
 .mes.rs-flip .mes_text .custom-rs-o,
-body.rs-view-1 .mes.rs-flip .mes_text .custom-rs-o {
+body.rs-view-1 .mes.rs-flip .mes_text .custom-rs-o,
+body.rs-view-3 .mes.rs-flip .mes_text .custom-rs-o {
     display: inline;
     font-size: inherit;
     opacity: 1;
     margin: 0;
 }
 
-/* buttons */
-.mes[is_user="true"] .rs-btn,
-.mes[is_user="true"] .rs-redo,
-.mes[is_system="true"] .rs-btn,
-.mes[is_system="true"] .rs-redo,
-body.rs-off .rs-btn,
-body.rs-off .rs-redo {
-    display: none !important;
-}
-/* 📜 message button: plain until translated, accent color once translated */
-.mes_button.rs-btn {
+/* 📜 next to the name: always visible (the button row hides behind … on phones) */
+.rs-mark {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    flex: none;
+    width: 1.7em;
+    height: 1.7em;
+    margin: 0 0.15em 0 0.35em;
+    border-radius: 50%;
+    font-size: 0.9em;
     line-height: 1;
+    color: var(--SmartThemeBodyColor);
+    opacity: 0.45;
+    cursor: pointer;
+    align-self: center;
+    transition: color var(--animation-duration, 0.15s), opacity var(--animation-duration, 0.15s);
+    -webkit-tap-highlight-color: transparent;
 }
-.rs-btn .rs-orb {
-    display: inline-block;
-    font-size: 0.95em;
-    line-height: 1;
-    transition: color var(--animation-duration-2x, 0.25s);
+.rs-mark:hover,
+.rs-mark:focus-visible {
+    opacity: 0.85;
+    outline: none;
 }
-.mes_button.rs-btn.rs-done {
+.rs-mark:focus-visible {
+    box-shadow: 0 0 0 2px var(--SmartThemeQuoteColor);
+}
+/* reading the translation: theme accent */
+.rs-mark.rs-done {
+    color: var(--SmartThemeQuoteColor);
     opacity: 1;
 }
-.rs-btn.rs-done .rs-orb {
-    color: var(--SmartThemeQuoteColor, currentColor);
-}
-.mes.rs-flip .mes_button.rs-btn.rs-done {
-    opacity: 0.6;
-}
-.mes.rs-flip .rs-btn.rs-done .rs-orb {
-    color: inherit;
-}
-.rs-btn.rs-busy {
+/* translating: blinking */
+.rs-mark.rs-busy {
+    color: var(--SmartThemeQuoteColor);
     opacity: 1;
     cursor: progress;
+    animation: rs-blink 1s ease-in-out infinite;
 }
-.rs-btn.rs-busy .rs-orb {
-    animation: rs-orb-pulse 1.1s ease-in-out infinite;
+@keyframes rs-blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.25; }
 }
-@keyframes rs-orb-pulse {
-    0%, 100% { transform: scale(1); opacity: 1; }
-    50% { transform: scale(0.8); opacity: 0.45; }
+@media (prefers-reduced-motion: reduce) {
+    .rs-mark.rs-busy { animation-duration: 2.4s; }
+}
+.mes[is_user="true"] .rs-mark,
+.mes[is_system="true"] .rs-mark,
+.mes[is_user="true"] .rs-redo,
+.mes[is_system="true"] .rs-redo,
+.mes[is_user="true"] .rs-fix,
+.mes[is_system="true"] .rs-fix,
+body.rs-off .rs-mark,
+body.rs-off .rs-redo,
+body.rs-off .rs-fix {
+    display: none !important;
 }
 
 /* wand menu */
@@ -103,363 +104,223 @@ body.rs-off .rs-redo {
     opacity: 0.45;
 }
 
-/* ---------- settings panel (follows the user's theme colors) ---------- */
-.rs-title {
+/* ---------- settings panel and its popups (theme colors only) ----------
+   Themes and SillyTavern add their own margins, heights and line heights to form fields.
+   Inside these, spacing comes only from gaps, and every control is 32px tall. */
+#rosetta_settings,
+.rs-pop {
+    --rs-h: 32px;
+    --rs-row: 44px;
+    --rs-pad: 12px;
+    --rs-label: 6.5em;
+    --rs-line: var(--SmartThemeBorderColor);
+    --rs-accent: var(--SmartThemeQuoteColor);
+    --rs-danger: #e5484d;
+}
+#rosetta_settings .rs-body,
+#rosetta_settings .rs-body *,
+.rs-pop,
+.rs-pop * {
+    margin: 0 !important;
+    line-height: 1.4 !important;
+    box-sizing: border-box;
+}
+
+/* header: title · version on the left, on/off switch on the right */
+#rosetta_settings .inline-drawer-header {
+    gap: 8px;
+}
+#rosetta_settings .rs-title {
     display: inline-flex;
-    align-items: center;
-    gap: 0.5em;
-}
-.rs-version {
-    font-size: 0.72em;
-    font-weight: 400;
-    opacity: 0.55;
-}
-.rs-version:empty {
-    display: none;
-}
-.rs-badge {
-    font-size: 0.72em;
-    font-weight: 600;
-    line-height: 1;
-    padding: 0.3em 0.6em;
-    border-radius: 999px;
-    border: 1px solid var(--SmartThemeQuoteColor);
-    color: var(--SmartThemeQuoteColor);
-}
-.rs-badge:empty {
-    display: none;
-}
-.rs-badge.rs-badge-off {
-    border-color: var(--SmartThemeBorderColor);
-    color: var(--SmartThemeBodyColor);
-    opacity: 0.55;
-}
-
-/* one text size for everything in the panel, so fields don't tower over labels */
-.rs-body {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 4px 2px 8px;
-    font-size: calc(var(--mainFontSize) * 0.95);
-    line-height: 1.4;
-}
-.rs-body .text_pole,
-.rs-body select,
-.rs-body textarea {
-    font-size: 1em;
-    line-height: 1.35;
-    margin: 0;
-    padding: 4px 8px;
-    width: 100%;
-    min-height: 0;
-}
-.rs-body textarea {
-    resize: vertical;
-}
-.rs-body .rs-mono {
-    font-family: var(--monoFontFamily, monospace);
-    font-size: 0.85em;
-}
-.rs-body label,
-.rs-body .checkbox_label span {
-    font-size: 1em;
-}
-.rs-body .checkbox_label {
-    align-items: center;
-    margin: 0;
-}
-.rs-hint,
-.rs-body label small {
-    display: block;
-    font-size: 0.85em;
-    opacity: 0.65;
-    line-height: 1.4;
-    font-weight: 400;
-}
-.rs-body label small {
-    display: inline;
-    margin-left: 0.4em;
-}
-
-/* tabs: 전역 / 이 봇 / 이 채팅 */
-.rs-tabs {
-    display: flex;
-    border-bottom: 1px solid var(--SmartThemeBorderColor);
-}
-.rs-tab {
-    flex: 1 1 0;
-    padding: 6px 4px;
-    border: 0;
-    border-bottom: 2px solid transparent;
-    margin-bottom: -1px;
-    background: transparent;
-    color: var(--SmartThemeBodyColor);
-    font: inherit;
-    opacity: 0.65;
-    cursor: pointer;
-}
-.rs-tab.rs-on {
-    opacity: 1;
-    font-weight: 600;
-    border-bottom-color: var(--SmartThemeQuoteColor);
-}
-.rs-pane {
-    display: none;
-    flex-direction: column;
-    gap: 8px;
-}
-.rs-pane.rs-shown {
-    display: flex;
-}
-
-.rs-field {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-}
-.rs-field > label {
-    font-weight: 600;
-}
-.rs-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-.rs-row select {
+    align-items: baseline;
+    gap: 0.45em;
     flex: 1 1 auto;
-}
-.rs-row .menu_button {
-    margin: 0;
-    flex: none;
-    white-space: nowrap;
-}
-.rs-row .rs-hint {
-    flex: 1 1 auto;
-}
-
-.rs-more {
-    border-top: 1px solid var(--SmartThemeBorderColor);
-    padding-top: 6px;
-}
-.rs-more summary {
-    cursor: pointer;
-    opacity: 0.8;
-    padding: 2px 0;
-}
-.rs-more[open] {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.rs-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-.rs-actions .menu_button {
-    margin: 0;
-    flex: 1 1 auto;
-    justify-content: center;
-}
-
-.rs-list {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-.rs-list:empty {
-    display: none;
-}
-.rs-pair {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-}
-.rs-body .rs-pair .text_pole {
-    width: auto;
     min-width: 0;
 }
-.rs-pair .rs-k {
-    flex: 0 0 36%;
+#rosetta_settings .rs-version {
+    font-size: 0.72em;
+    font-weight: 400;
+    opacity: 0.55;
 }
-.rs-pair .rs-v {
-    flex: 1 1 auto;
+#rosetta_settings .rs-version:empty {
+    display: none;
 }
-.rs-list[data-kind="voice"] .rs-k {
-    flex-basis: 30%;
-}
-.rs-arrow {
-    flex: none;
-    opacity: 0.45;
-}
-.rs-tag {
-    flex: none;
-    font-size: 0.75em;
-    line-height: 1;
-    padding: 0.25em 0.45em;
-    border-radius: 999px;
-    border: 1px solid var(--SmartThemeQuoteColor);
-    color: var(--SmartThemeQuoteColor);
-    opacity: 0.85;
-}
-.rs-x {
-    flex: none;
-    border: 0;
-    background: transparent;
-    color: var(--SmartThemeBodyColor);
-    opacity: 0.5;
-    padding: 2px 6px;
-    cursor: pointer;
-    font: inherit;
-}
-.rs-x:hover {
-    opacity: 1;
-}
-.rs-body .rs-add {
-    align-self: flex-start;
-    margin: 0;
-    padding: 3px 10px;
-    font: inherit;
-    font-size: 0.9em;
+#rosetta_settings .rs-head-sw {
     display: inline-flex;
-    gap: 5px;
     align-items: center;
-}
-.rs-body button:disabled {
-    opacity: 0.4;
-    cursor: default;
-}
-
-
-/* folded character voices: name · speech level · quirks */
-.rs-panel .rs-voices > summary .rs-count { opacity: .6; font-size: .9em; margin-left: .3em; }
-.rs-panel .rs-voices > .rs-hint { display: block; margin: .2em 0 .4em; }
-.rs-panel .rs-pair.rs-voice .rs-k { flex: 0 0 26%; width: 26%; }
-.rs-panel .rs-pair.rs-voice .rs-l { flex: 0 0 22%; width: 22%; min-width: 0; margin: 0; }
-
-/* Some themes and phone layouts blow up form fields; pin them to the panel's text size. */
-#rosetta_settings .rs-body input.text_pole,
-#rosetta_settings .rs-body select,
-#rosetta_settings .rs-body select.text_pole,
-#rosetta_settings .rs-body textarea {
-    font-size: calc(var(--mainFontSize) * 0.95) !important;
-    line-height: 1.35 !important;
-    height: auto !important;
-    min-height: 0 !important;
-    padding: 4px 8px !important;
-}
-#rosetta_settings .rs-body textarea::placeholder,
-#rosetta_settings .rs-body input::placeholder {
-    font-size: 1em !important;
-}
-#rosetta_settings .rs-pair input.text_pole {
-    padding: 3px 6px !important;
-}
-#rosetta_settings .rs-body .menu_button {
-    white-space: nowrap !important;
-    width: auto !important;
-    display: inline-flex !important;
-    align-items: center;
-    gap: 5px;
-}
-#rosetta_settings .rs-body .menu_button > span {
-    white-space: nowrap;
-}
-#rosetta_settings .rs-body .rs-add {
-    flex: none;
-    min-width: max-content;
+    padding: 6px 2px;
+    margin: 0;
+    cursor: pointer;
 }
 
-/* ---------- 1.1.3 layout: grouped sections, label left / control right, switch rows ---------- */
-.rs-top {
+#rosetta_settings .rs-body {
     display: flex;
-    align-items: center;
-    gap: 10px;
+    flex-direction: column;
+    gap: 14px;
+    padding: 8px 0 12px;
+    font-size: calc(var(--mainFontSize) * 0.95);
 }
-.rs-top select {
-    flex: 1 1 auto;
+.rs-pop {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    text-align: left;
+    font-size: calc(var(--mainFontSize) * 0.95);
 }
+
+/* sections: small grey heading over one card */
 .rs-sec {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
 }
 .rs-sec-h {
+    padding: 0 var(--rs-pad) !important;
     font-size: 0.8em;
     font-weight: 600;
     letter-spacing: 0.02em;
     opacity: 0.6;
-    padding: 0 2px;
 }
-.rs-group {
+:is(#rosetta_settings, .rs-pop) .rs-group {
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--SmartThemeBorderColor);
+    border: 1px solid var(--rs-line);
     border-radius: 8px;
     overflow: hidden;
 }
-.rs-line {
-    display: grid;
-    grid-template-columns: minmax(6em, 36%) minmax(0, 1fr);
+
+/* one row rule everywhere: name (+ small line) on the left, value or switch on the right */
+:is(#rosetta_settings, .rs-pop) .rs-line {
+    display: grid !important;
+    grid-template-columns: var(--rs-label) minmax(0, 1fr);
     align-items: center;
-    gap: 10px;
-    min-height: 40px;
-    padding: 4px 10px;
-    margin: 0;
+    column-gap: 12px;
+    min-height: var(--rs-row);
+    padding: 6px var(--rs-pad) !important;
+    width: 100%;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: 0;
 }
-.rs-group > .rs-line + .rs-line {
-    border-top: 1px solid var(--SmartThemeBorderColor);
+:is(#rosetta_settings, .rs-pop) .rs-group > .rs-line + .rs-line {
+    border-top: 1px solid var(--rs-line);
 }
-.rs-line-plain {
-    padding: 0;
-    min-height: 0;
-}
-.rs-lab {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    min-width: 0;
-    font-weight: 500;
-}
-.rs-lab small {
-    font-size: 0.8em;
-    font-weight: 400;
-    opacity: 0.6;
-    line-height: 1.3;
-}
-.rs-switch {
+:is(#rosetta_settings, .rs-pop) .rs-line.rs-switch,
+:is(#rosetta_settings, .rs-pop) .rs-line.rs-info {
     grid-template-columns: minmax(0, 1fr) auto;
     cursor: pointer;
 }
-.rs-top .rs-switch {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    flex: none;
-    font-weight: 600;
+:is(#rosetta_settings, .rs-pop) .rs-line.rs-info {
+    cursor: default;
+}
+:is(#rosetta_settings, .rs-pop) .rs-line.rs-nav {
+    grid-template-columns: minmax(0, 1fr) auto auto;
     cursor: pointer;
-    margin: 0;
+    border-radius: 0;
 }
-.rs-hint.rs-warn {
-    color: var(--SmartThemeQuoteColor);
-    opacity: 1;
+:is(#rosetta_settings, .rs-pop) .rs-line.rs-nav:hover,
+:is(#rosetta_settings, .rs-pop) .rs-line.rs-nav:focus-visible {
+    background: color-mix(in srgb, var(--SmartThemeBodyColor) 6%, transparent);
+    outline: none;
 }
-.rs-hint:empty {
+:is(#rosetta_settings, .rs-pop) .rs-line.rs-line-plain {
+    min-height: var(--rs-h);
+    padding: 0 !important;
+}
+:is(#rosetta_settings, .rs-pop) .rs-lab {
+    display: flex !important;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    font-weight: 500;
+}
+:is(#rosetta_settings, .rs-pop) .rs-lab small {
+    display: block !important;
+    font-size: 0.8em;
+    font-weight: 400;
+    opacity: 0.6;
+    line-height: 1.3 !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+:is(#rosetta_settings, .rs-pop) .rs-switch .rs-lab small {
+    white-space: normal;
+}
+:is(#rosetta_settings, .rs-pop) .rs-val {
+    justify-self: end;
+    max-width: 10em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.9em;
+    opacity: 0.75;
+}
+:is(#rosetta_settings, .rs-pop) .rs-val:empty {
     display: none;
 }
-.rs-sec > .rs-hint {
-    padding: 0 2px;
+:is(#rosetta_settings, .rs-pop) .rs-chev {
+    font-size: 0.75em;
+    opacity: 0.4;
 }
-.rs-more > summary .rs-count {
-    opacity: 0.6;
-    font-size: 0.9em;
-    margin-left: 0.3em;
+:is(#rosetta_settings, .rs-pop) .rs-ctl {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
 }
 
-/* switch: a theme-colored track in place of SillyTavern's square checkbox (only inside this panel) */
-#rosetta_settings input.rs-sw[type="checkbox"] {
+/* every control the same height */
+:is(#rosetta_settings .rs-body, .rs-pop) :is(select, input.text_pole) {
+    width: 100%;
+    height: var(--rs-h) !important;
+    min-height: var(--rs-h) !important;
+    max-height: var(--rs-h) !important;
+    padding: 0 8px !important;
+    border-radius: 6px;
+    font-size: calc(var(--mainFontSize) * 0.95) !important;
+}
+:is(#rosetta_settings .rs-body, .rs-pop) select {
+    padding-right: 22px !important;
+}
+:is(#rosetta_settings .rs-body, .rs-pop) textarea {
+    width: 100%;
+    height: auto !important;
+    min-height: 0 !important;
+    padding: 6px 8px !important;
+    border-radius: 6px;
+    resize: vertical;
+    font-size: calc(var(--mainFontSize) * 0.95) !important;
+}
+:is(#rosetta_settings .rs-body, .rs-pop) .rs-mono {
+    font-family: var(--monoFontFamily, monospace);
+    font-size: 0.85em !important;
+}
+:is(#rosetta_settings .rs-body, .rs-pop) .menu_button {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    width: auto !important;
+    height: var(--rs-h) !important;
+    min-height: var(--rs-h) !important;
+    padding: 0 12px !important;
+    border-radius: 6px;
+    white-space: nowrap;
+    font: inherit;
+}
+:is(#rosetta_settings .rs-body, .rs-pop) .menu_button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+:is(#rosetta_settings, .rs-pop) .rs-danger {
+    color: var(--rs-danger) !important;
+}
+
+/* switch */
+:is(#rosetta_settings, .rs-pop) input.rs-sw[type="checkbox"] {
     -webkit-appearance: none;
     appearance: none;
     position: relative;
@@ -472,14 +333,14 @@ body.rs-off .rs-redo {
     border: 0;
     border-radius: 999px;
     outline: none;
-    background: var(--SmartThemeBorderColor);
+    background: var(--rs-line);
     box-shadow: none;
     filter: none;
     transform: none;
     cursor: pointer;
     transition: background-color var(--animation-duration, 0.15s) ease;
 }
-#rosetta_settings input.rs-sw[type="checkbox"]::before {
+:is(#rosetta_settings, .rs-pop) input.rs-sw[type="checkbox"]::before {
     content: "";
     position: absolute;
     top: 0.15em;
@@ -493,259 +354,125 @@ body.rs-off .rs-redo {
     transform: translateX(0);
     transition: transform var(--animation-duration, 0.15s) ease;
 }
-#rosetta_settings input.rs-sw[type="checkbox"]:checked {
-    background: var(--SmartThemeQuoteColor);
+:is(#rosetta_settings, .rs-pop) input.rs-sw[type="checkbox"]:checked {
+    background: var(--rs-accent);
 }
-#rosetta_settings input.rs-sw[type="checkbox"]:checked::before {
+:is(#rosetta_settings, .rs-pop) input.rs-sw[type="checkbox"]:checked::before {
     transform: translateX(0.95em);
 }
-#rosetta_settings input.rs-sw[type="checkbox"]:focus-visible {
-    outline: 2px solid var(--SmartThemeQuoteColor);
+:is(#rosetta_settings, .rs-pop) input.rs-sw[type="checkbox"]:focus-visible {
+    outline: 2px solid var(--rs-accent);
     outline-offset: 2px;
 }
-#rosetta_settings input.rs-sw[type="checkbox"]:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-}
-/* fields inside a row fill their column; the row keeps its height */
-#rosetta_settings .rs-line select,
-#rosetta_settings .rs-line input.text_pole {
-    width: 100%;
-}
-#rosetta_settings .rs-line .rs-row {
-    min-width: 0;
-}
-#rosetta_settings .rs-line .rs-row select {
-    min-width: 0;
-}
 
-/* ---------- 1.1.4: one rhythm for the whole panel ----------
-   Themes and SillyTavern add their own margins, heights and line heights to labels, selects,
-   inputs and buttons. Inside this panel, spacing comes only from gaps, on one scale:
-   4px inside a row, 8px between rows of a list, 12px between sections. Every control is 32px tall. */
-#rosetta_settings {
-    --rs-h: 32px;
-    --rs-row: 44px;
-    --rs-pad: 12px;
-    --rs-label: 7em;
+/* 보기: three chips and a sample */
+#rosetta_settings .rs-viewbox {
+    padding: 10px var(--rs-pad) 12px !important;
+    gap: 10px;
 }
-#rosetta_settings .rs-body,
-#rosetta_settings .rs-body * {
-    margin: 0 !important;
-    line-height: 1.4 !important;
-    box-sizing: border-box;
-}
-#rosetta_settings .rs-body {
-    gap: 12px;
-    padding: 8px 0 12px;
-}
-#rosetta_settings .rs-pane.rs-shown {
-    gap: 12px;
-}
-#rosetta_settings .rs-sec,
-#rosetta_settings .rs-field {
+#rosetta_settings .rs-chips {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
 }
-#rosetta_settings .rs-list {
-    gap: 6px;
-}
-
-/* every control the same height */
-#rosetta_settings .rs-body select,
-#rosetta_settings .rs-body select.text_pole,
-#rosetta_settings .rs-body input.text_pole {
-    height: var(--rs-h) !important;
-    min-height: var(--rs-h) !important;
-    max-height: var(--rs-h) !important;
-    padding: 0 8px !important;
-    border-radius: 6px;
-}
-#rosetta_settings .rs-body select,
-#rosetta_settings .rs-body select.text_pole {
-    padding-right: 22px !important;
-}
-#rosetta_settings .rs-body textarea {
-    padding: 6px 8px !important;
-    border-radius: 6px;
-}
-#rosetta_settings .rs-body .menu_button {
-    height: var(--rs-h) !important;
-    min-height: var(--rs-h) !important;
-    padding: 0 10px !important;
-    border-radius: 6px;
-    justify-content: center;
-}
-#rosetta_settings .rs-body .menu_button:not(:has(span)) {
-    width: var(--rs-h) !important;
-    padding: 0 !important;
-}
-
-/* rows: same height, label column the same width everywhere, so controls line up */
-#rosetta_settings .rs-line {
-    display: grid !important;
-    grid-template-columns: var(--rs-label) minmax(0, 1fr);
-    align-items: center;
-    column-gap: 12px;
-    min-height: var(--rs-row);
-    padding: 6px var(--rs-pad) !important;
-}
-#rosetta_settings .rs-line.rs-switch {
-    grid-template-columns: minmax(0, 1fr) auto;
-}
-#rosetta_settings .rs-line.rs-line-plain {
+#rosetta_settings .rs-chip {
     min-height: var(--rs-h);
-    padding: 0 !important;
+    padding: 0 6px !important;
+    border: 1px solid var(--rs-line);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--SmartThemeBodyColor);
+    font: inherit;
+    font-size: 0.92em;
+    white-space: nowrap;
+    cursor: pointer;
 }
-#rosetta_settings .rs-lab {
-    display: flex !important;
+#rosetta_settings .rs-chip.rs-on {
+    border-color: var(--rs-accent);
+    color: var(--rs-accent);
+    font-weight: 600;
+    background: color-mix(in srgb, var(--rs-accent) 12%, transparent);
+}
+#rosetta_settings .rs-chip:focus-visible {
+    outline: 2px solid var(--rs-accent);
+    outline-offset: 1px;
+}
+#rosetta_settings .rs-sample {
+    display: flex;
     flex-direction: column;
-    justify-content: center;
-    gap: 0;
-    font-weight: 500;
+    gap: 4px;
+    padding: 8px 10px !important;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--SmartThemeBodyColor) 5%, transparent);
+    font-size: 0.92em;
 }
-#rosetta_settings .rs-lab small {
-    display: block !important;
+#rosetta_settings .rs-sample p {
+    display: block;
+}
+#rosetta_settings .rs-sample .rs-s-o {
+    display: block;
+    font-size: 0.85em;
+    opacity: 0.6;
+}
+#rosetta_settings .rs-sample .rs-s-q {
+    font-size: 0.82em;
+    opacity: 0.6;
+}
+#rosetta_settings .rs-sample .rs-s-note {
     font-size: 0.8em;
+    opacity: 0.6;
+}
+#rosetta_settings .rs-sample .rs-s-note i {
+    color: var(--rs-accent);
 }
 
-/* headers, help lines and row labels start at the same left edge */
-#rosetta_settings .rs-sec-h,
-#rosetta_settings .rs-sec > .rs-hint {
-    padding: 0 var(--rs-pad) !important;
+/* buttons under the chat card */
+#rosetta_settings .rs-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
 }
-#rosetta_settings .rs-pane > .rs-hint {
-    padding: 0 2px !important;
-}
-
-/* top row: switch and select side by side, both 32px */
-#rosetta_settings .rs-top {
-    min-height: var(--rs-h);
-    gap: 12px;
-}
-#rosetta_settings .rs-top .rs-switch {
-    height: var(--rs-h);
+#rosetta_settings .rs-actions .menu_button {
+    width: 100% !important;
 }
 
-/* tabs: one line under the row, no negative margins */
-#rosetta_settings .rs-tab {
-    min-height: 36px;
-    padding: 0 4px !important;
-    border-bottom: 0;
-    box-shadow: inset 0 -2px 0 transparent;
+/* hints */
+:is(#rosetta_settings, .rs-pop) .rs-hint {
+    display: block;
+    font-size: 0.82em;
+    opacity: 0.65;
+    font-weight: 400;
 }
-#rosetta_settings .rs-tab.rs-on {
-    box-shadow: inset 0 -2px 0 var(--SmartThemeQuoteColor);
+:is(#rosetta_settings, .rs-pop) .rs-hint:empty {
+    display: none;
+}
+:is(#rosetta_settings, .rs-pop) .rs-hint.rs-warn {
+    color: var(--rs-accent);
+    opacity: 1;
 }
 
-/* folded sections look like one more row */
+/* 더보기: a folded card */
 #rosetta_settings .rs-more {
-    border-top: 1px solid var(--SmartThemeBorderColor);
-    padding-top: 8px !important;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--rs-line);
+    border-radius: 8px;
+    padding: 0 var(--rs-pad) !important;
 }
 #rosetta_settings .rs-more > summary {
     display: flex !important;
     align-items: center;
-    gap: 6px;
-    min-height: var(--rs-h);
+    justify-content: space-between;
+    min-height: var(--rs-row);
     list-style: none;
+    font-weight: 500;
+    cursor: pointer;
 }
 #rosetta_settings .rs-more > summary::-webkit-details-marker {
     display: none;
 }
-#rosetta_settings .rs-more > summary::before {
-    content: "▸";
-    display: inline-block;
-    width: 1em;
-    opacity: 0.6;
-    transition: transform var(--animation-duration, 0.15s) ease;
-}
-#rosetta_settings .rs-more[open] > summary::before {
-    transform: rotate(90deg);
-}
-#rosetta_settings .rs-more[open] {
-    gap: 12px;
-}
-#rosetta_settings .rs-more + .rs-more {
-    margin-top: -4px !important;
-}
-
-/* glossary rows and the add button share the control height */
-#rosetta_settings .rs-pair {
-    gap: 6px;
-    min-height: var(--rs-h);
-}
-#rosetta_settings .rs-pair input.text_pole {
-    padding: 0 8px !important;
-}
-#rosetta_settings .rs-x {
-    width: var(--rs-h);
-    height: var(--rs-h);
-    padding: 0 !important;
-}
-#rosetta_settings .rs-body .rs-add {
-    height: 30px !important;
-    min-height: 30px !important;
-}
-#rosetta_settings .rs-field > label {
-    display: flex !important;
-    align-items: baseline;
-    gap: 6px;
-}
-#rosetta_settings .rs-field > label small {
-    display: inline !important;
-}
-#rosetta_settings .rs-actions {
-    gap: 8px;
-}
-
-/* ---------- 1.1.5: everything sits in the same cards (checked against a phone screenshot of 1.1.4) ---------- */
-/* on/off and "when" are two rows of one card, like the rest */
-#rosetta_settings .rs-topgroup .rs-main .rs-lab {
-    font-weight: 600;
-}
-/* a little more air between the tab bar and the first section header */
-#rosetta_settings .rs-pane.rs-shown {
-    padding-top: 4px !important;
-}
-/* help text lives under its own control, inside the card */
-#rosetta_settings .rs-ctl {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-}
-#rosetta_settings .rs-ctl > .rs-hint {
-    font-size: 0.8em;
-    padding: 0 2px !important;
-}
-#rosetta_settings .rs-line:has(.rs-ctl > .rs-hint:not(:empty)) {
-    align-items: start;
-}
-#rosetta_settings .rs-line:has(.rs-ctl > .rs-hint:not(:empty)) > .rs-lab {
-    min-height: var(--rs-h);
-}
-
-/* folded sections are cards too: header row with the arrow on the right */
-#rosetta_settings .rs-more {
-    border: 1px solid var(--SmartThemeBorderColor) !important;
-    border-radius: 8px;
-    padding: 0 var(--rs-pad) !important;
-    display: flex;
-    flex-direction: column;
-}
-#rosetta_settings .rs-more > summary {
-    min-height: var(--rs-row);
-    padding: 0 !important;
-    justify-content: space-between;
-    font-weight: 500;
-    opacity: 1;
-}
-#rosetta_settings .rs-more > summary::before {
-    content: none;
-}
 #rosetta_settings .rs-more > summary::after {
     content: "▾";
-    flex: none;
     opacity: 0.55;
     transform: rotate(-90deg);
     transition: transform var(--animation-duration, 0.15s) ease;
@@ -753,27 +480,112 @@ body.rs-off .rs-redo {
 #rosetta_settings .rs-more[open] > summary::after {
     transform: rotate(0deg);
 }
-#rosetta_settings .rs-more > summary .rs-count {
-    margin-left: auto !important;
-    margin-right: 8px !important;
-}
 #rosetta_settings .rs-more[open] {
     gap: 12px;
     padding-bottom: var(--rs-pad) !important;
 }
 #rosetta_settings .rs-more[open] > summary {
-    border-bottom: 1px solid var(--SmartThemeBorderColor);
+    border-bottom: 1px solid var(--rs-line);
 }
-#rosetta_settings .rs-more + .rs-more {
-    margin-top: 0 !important;
-}
-#rosetta_settings .rs-more .rs-line-plain {
-    grid-template-columns: var(--rs-label) minmax(0, 1fr);
+#rosetta_settings .rs-more .rs-group .rs-line {
+    padding: 6px 10px !important;
 }
 
-/* 1.1.6: preset picker row (select + three icon buttons, full width) */
-#rosetta_settings .rs-line.rs-line-full { grid-template-columns: 1fr; }
-#rosetta_settings .rs-line-full .rs-row { display: flex; gap: 6px; align-items: center; }
-#rosetta_settings .rs-line-full .rs-row select { flex: 1 1 auto; min-width: 0; }
-#rosetta_settings .rs-line-full .menu_button { flex: 0 0 32px; width: 32px; justify-content: center; }
-#rosetta_settings .rs-line-full .menu_button.disabled { opacity: .35; pointer-events: none; }
+:is(#rosetta_settings, .rs-pop) .rs-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+:is(#rosetta_settings, .rs-pop) .rs-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+:is(#rosetta_settings, .rs-pop) .rs-row select {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+/* ---------- popups ---------- */
+.rs-pop .rs-pop-h {
+    font-size: 1.1em;
+    font-weight: 600;
+}
+.rs-pop .rs-pop-sub {
+    margin-top: -6px !important;
+    font-size: 0.85em;
+    opacity: 0.65;
+}
+.rs-pop .rs-textbtns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.rs-pop .rs-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.rs-pop .rs-list:empty {
+    display: none;
+}
+.rs-pop .rs-pair {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.rs-pop .rs-pair .text_pole {
+    min-width: 0;
+}
+.rs-pop .rs-pair .rs-k {
+    flex: 0 0 38%;
+}
+.rs-pop .rs-pair .rs-v {
+    flex: 1 1 auto;
+}
+.rs-pop .rs-arrow {
+    flex: none;
+    opacity: 0.45;
+}
+.rs-pop .rs-x {
+    flex: none;
+    width: var(--rs-h);
+    height: var(--rs-h);
+    padding: 0 !important;
+    border: 0;
+    background: transparent;
+    color: var(--SmartThemeBodyColor);
+    opacity: 0.5;
+    cursor: pointer;
+    font: inherit;
+}
+.rs-pop .rs-x:hover {
+    opacity: 1;
+}
+.rs-pop .rs-add {
+    align-self: flex-start;
+}
+/* a voice row is a small card: name · level · ×, then quirks, then relations */
+.rs-pop .rs-pair.rs-voice {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) var(--rs-h);
+    gap: 6px;
+    padding: 8px !important;
+    border: 1px solid var(--rs-line);
+    border-radius: 8px;
+}
+.rs-pop .rs-pair.rs-voice .rs-v,
+.rs-pop .rs-pair.rs-voice .rs-r {
+    grid-column: 1 / -1;
+}
+/* fixing a translation: the original small over its box */
+.rs-pop .rs-fixrow {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.rs-pop .rs-fixrow small {
+    font-size: 0.82em;
+    opacity: 0.6;
+}

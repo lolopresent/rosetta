@@ -20,7 +20,8 @@
         when: 'auto',          // 'auto' | 'button'
         target: 'ko',
         profile: '',
-        view: 1,               // 1..5, see VIEWS
+        view: 1,               // 1..3, see VIEWS
+        viewV: 2,              // 2 = views were cut to three in 1.2.0
         maxTokens: 4096,
         glossaryOn: true,
         autoGlossary: true,    // collect names and terms automatically into this chat's glossary
@@ -29,9 +30,9 @@
         presetId: '',          // preset shown in the panel (and used when presetAuto is off)
         guidePreset: 'full',   // 'full' | 'short' | 'custom'
         guide: '',             // custom translation guidance (guidePreset 'custom')
-        tab: 'main',           // last open settings tab
-        refOn: true,
-        menuOn: true,          // show 📜 로제타 entries in the input bar's wand menu           // make one short voice summary per chat from the bot card + lorebook
+        refOn: true,           // read the bot card + lorebook once per chat for speech levels and relations
+        menuOn: true,          // show 📜 로제타 entries in the input bar's wand menu
+        mineOn: false,         // wand menu: translate the reader's own message into the chat's language
     };
 
     const LANGS = {
@@ -42,13 +43,12 @@
     };
 
     const VIEWS = [
-        [1, '번역 + 원문 작게', '번역한 줄 아래에 원문을 작게 보여 줘요.'],
-        [2, '번역만', '줄을 누르면 그 줄의 원문이 보여요.'],
-        [3, '번역만 (버튼으로 전환)', '메시지 버튼으로 원문 전체와 바꿔 봐요.'],
-        [4, '대사만 원문', '"따옴표" 속 대사는 원문, 나머지는 번역이에요.'],
-        [5, '대사 나란히', '번역 대사 바로 옆에 원문 대사를 작게 붙여요.'],
+        [1, '원문 병기', '줄마다 번역 아래에 원문을 작게 보여 줘요.'],
+        [2, '번역문', '번역만 보여요. 원문은 메시지의 📜를 누르면 보여요.'],
+        [3, '대사 병기', '서술은 번역만, 대사는 번역 옆에 원문 대사를 작게 붙여요.'],
     ];
-    const TAP_VIEWS = [2, 4, 5];
+    // 1.1.x had five views: 1 stays, 2 and 3 become 번역문, 4 and 5 become 대사 병기.
+    const OLD_VIEWS = { 1: 1, 2: 2, 3: 2, 4: 3, 5: 3 };
 
     const BATCH_LINES = 40;
     const BATCH_CHARS = 4000;
@@ -63,6 +63,11 @@
         const es = ctx().extensionSettings;
         if (!es[ID] || typeof es[ID] !== 'object') es[ID] = {};
         const s = es[ID];
+        if (s.view !== undefined && s.viewV !== DEFAULTS.viewV) {
+            s.view = OLD_VIEWS[Number(s.view)] ?? 1;
+            s.viewV = DEFAULTS.viewV;
+            ctx().saveSettingsDebounced();
+        }
         for (const [k, v] of Object.entries(DEFAULTS)) if (s[k] === undefined) s[k] = v;
         return s;
     }
@@ -154,17 +159,7 @@
 
     const QUOTE_RE = /"[^"\n]+"|“[^”\n]+”|「[^」\n]+」|『[^』\n]+』|«[^»\n]+»/g;
 
-    // View 4: narration translated, quoted dialogue kept in the original. null = could not match quotes.
-    function mixQuotes(orig, tr) {
-        const oq = orig.match(QUOTE_RE) || [];
-        if (!oq.length) return tr;
-        const tq = tr.match(QUOTE_RE) || [];
-        if (tq.length !== oq.length) return null;
-        let i = 0;
-        return tr.replace(QUOTE_RE, () => oq[i++]);
-    }
-
-    // View 5: narration translated, each translated quote followed by its original quote (small).
+    // View 3 (대사 병기): narration translated, each translated quote followed by its original quote (small).
     function pairQuotes(orig, tr) {
         const oq = orig.match(QUOTE_RE) || [];
         if (!oq.length) return tr;
@@ -215,8 +210,8 @@
             let shown = tr;
             let cls = 'rs-l';
             const v = Number(view);
-            if (v === 4 || v === 5) {
-                const mixed = v === 4 ? mixQuotes(l.body, tr) : pairQuotes(l.body, tr);
+            if (v === 3) {
+                const mixed = pairQuotes(l.body, tr);
                 if (mixed === null) cls += ' rs-miss';
                 else shown = mixed;
             }
@@ -285,8 +280,13 @@
         return list.find((p) => p.lang === lang) ?? list.find((p) => p.lang === 'any') ?? list[0];
     }
 
-    function savePreset(patch) {
-        Object.assign(shownPreset(), patch);
+    // The prompt this chat uses now: picked by the latest AI reply's language (or the chosen one).
+    function inUsePreset() {
+        return presetFor(lastBotMessage()?.mes ?? '');
+    }
+
+    function savePreset(patch, p = shownPreset()) {
+        Object.assign(p, patch);
         saveSettings();
     }
 
@@ -376,6 +376,7 @@
     const VOICE_MAX_ROWS = 80;
     const VOICE_TAG_MAX = 30;       // named characters sent with their speech level
     const VOICE_FLAVOR_MAX = 4;     // speakers sent with their quirks too
+    const VOICE_REL_MAX = 4;        // relations sent per character (only toward people in the text)
     const VOICE_SEND_CHARS = 600;
     const QUOTE_MARK_RE = /["“”„«»「」『』＂〝〞]/;
     const VOICE_SOURCE_CHARS = 3000;
@@ -437,13 +438,22 @@
         return added;
     }
 
-    // "반말 | 말끝을 흐림" -> level + note. Without a "|", a short answer is taken as the level.
+    // "banmal | trails off | to Mina: banmal, to Boss: hasipsio-che" -> level + note + relations.
+    // Without a "|", a short answer is taken as the level.
     function splitVoice(body) {
         const t = String(body ?? '').trim();
-        const i = t.search(/[|｜]/);
-        if (i >= 0) return { level: clip(t.slice(0, i).trim(), 20), note: clip(t.slice(i + 1).trim(), 120) };
-        if (t.length <= 8 && !/[,，.;]/.test(t)) return { level: t, note: '' };
-        return { level: '', note: clip(t, 120) };
+        const parts = t.split(/[|｜]/).map((x) => x.trim());
+        if (parts.length > 1) {
+            return { level: clip(parts[0], 20), note: clip(parts[1], 120), rel: clip(parts.slice(2).join(', '), 200) };
+        }
+        if (t.length <= 8 && !/[,，.;]/.test(t)) return { level: t, note: '', rel: '' };
+        return { level: '', note: clip(t, 120), rel: '' };
+    }
+
+    // "to Mina: banmal, to Boss: hasipsio-che" -> [['Mina', 'banmal'], ['Boss', 'hasipsio-che']]
+    function parseRel(rel) {
+        return String(rel ?? '').split(/[,;，、\n]/).map((x) => x.trim().match(/^(?:to\s+)?(.+?)\s*[:=]\s*(.+)$/i))
+            .filter(Boolean).map((m) => [m[1].trim(), m[2].trim()]).filter(([n, l]) => n && l && n.length <= 40);
     }
 
     const nameKeys = (name) => String(name ?? '').split(/[,，、/]/).map((x) => x.trim()).filter(Boolean);
@@ -452,8 +462,8 @@
         const v = chatMeta().voices;
         if (!Array.isArray(v)) return [];
         // Rows saved by 1.1 previews had only {name, note}.
-        return v.filter((x) => x && (x.name || x.note || x.level))
-            .map((x) => ({ name: String(x.name ?? ''), level: String(x.level ?? ''), note: String(x.note ?? '') }));
+        return v.filter((x) => x && (x.name || x.note || x.level || x.rel))
+            .map((x) => ({ name: String(x.name ?? ''), level: String(x.level ?? ''), note: String(x.note ?? ''), rel: String(x.rel ?? '') }));
     }
 
     // Adds a row for each character that is new, named in the source and not deleted by the reader.
@@ -467,19 +477,28 @@
         let filled = 0;
         for (const [name, body] of list) {
             const keys = nameKeys(name);
-            const { level, note } = splitVoice(body);
-            if (!keys.length || !(level || note) || keys.some((k) => k.length > 40)) continue;
+            const { level, note, rel } = splitVoice(body);
+            if (!keys.length || !(level || note || rel) || keys.some((k) => k.length > 40)) continue;
             if (keys.some((k) => skip.has(k.toLowerCase()))) continue;
             if (keys.some((k) => known.has(k.toLowerCase()))) {
                 // Fill a missing level or note on a row we already have; never overwrite.
                 const row = voices.find((v) => nameKeys(v.name).some((k) => keys.some((n) => n.toLowerCase() === k.toLowerCase())));
                 if (row && !row.level && level) { row.level = level; filled++; }
                 if (row && !row.note && note) { row.note = note; filled++; }
+                if (row && rel) {
+                    // add relations to people not listed yet; never overwrite one the row has
+                    const have = new Set(parseRel(row.rel).map(([n]) => n.toLowerCase()));
+                    const more = parseRel(rel).filter(([n]) => !have.has(n.toLowerCase()));
+                    if (more.length) {
+                        row.rel = [row.rel, ...more.map(([n, l]) => `to ${n}: ${l}`)].filter(Boolean).join(', ');
+                        filled++;
+                    }
+                }
                 continue;
             }
             if (!keys.some((k) => low.includes(k.toLowerCase()))) continue;
             if (voices.length >= VOICE_MAX_ROWS) break;
-            voices.push({ name: keys.join(', '), level, note });
+            voices.push({ name: keys.join(', '), level, note, rel });
             keys.forEach((k) => known.add(k.toLowerCase()));
             added++;
         }
@@ -518,8 +537,11 @@
             const level = v.level.trim();
             const note = v.note.trim();
             const withNote = note && speaks(v.keys) && flavors < VOICE_FLAVOR_MAX;
-            if (!level && !withNote) continue;
-            const line = `- ${v.keys[0]}: ${[level, withNote ? note : ''].filter(Boolean).join('; ')}`;
+            // relations only toward people who are in this text too
+            const rel = parseRel(v.rel).filter(([n]) => low.includes(n.toLowerCase())).slice(0, VOICE_REL_MAX)
+                .map(([n, l]) => `to ${n}: ${l}`).join(', ');
+            if (!level && !withNote && !rel) continue;
+            const line = `- ${v.keys[0]}: ${[level, withNote ? note : '', rel].filter(Boolean).join('; ')}`;
             if (used + line.length > VOICE_SEND_CHARS) break;
             out.push(line);
             used += line.length + 1;
@@ -557,7 +579,7 @@
     function voicePrompt(langName) {
         return [
             `You prepare notes for a translator who turns roleplay fiction into ${langName}.`,
-            `From the character cards and lore below, list each named character (at most 30), one per line as <v>Name = speech level | quirks</v>. Write the notes in English to keep them short. Speech level: the register they should use in ${langName}, 1-3 words (for Korean use the romanized names: banmal, haeyo-che, hasipsio-che, hao-che, hage-che). Quirks: verbal tics, sentence endings, how they address others, at most 12 words; leave empty if nothing stands out. Write the name exactly as spelled in the source; other names or nicknames may follow, separated by commas, before the = sign.`,
+            `From the character cards and lore below, list each named character (at most 30), one per line as <v>Name = speech level | quirks | relations</v>. Write the notes in English to keep them short. Speech level: the register they use by default in ${langName}, 1-3 words (for Korean use the romanized names: banmal, haeyo-che, hasipsio-che, hao-che, hage-che). Quirks: verbal tics, sentence endings, how they address others, at most 12 words; leave empty if nothing stands out. Relations: the register they use toward specific other characters (the user's character included) when it differs from their default or is clear from the cards, as "to Name: level", comma-separated; leave empty if unknown. Write the name exactly as spelled in the source; other names or nicknames may follow, separated by commas, before the = sign.`,
             `Then list up to 20 names, forms of address and in-world terms, one per line as <g>source = ${langName} form</g>, with the source spelling exactly.`,
             'Output only these lines.',
         ].join('\n');
@@ -580,6 +602,7 @@
             { includePreset: false, includeInstruct: false },
             { temperature: 0.2 },
         );
+        countTokens([{ content: voicePrompt(langName) }, { content: src }], res);
         const raw = String((typeof res === 'string' ? res : res?.content) ?? '')
             .replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '');
         const { terms, voices } = takeTags(raw);
@@ -629,23 +652,35 @@
     // Translation guidance presets (settings: 기본 번역 지시문). The reply-format rules in buildSystemPrompt stay fixed.
     const GUIDE_PRESETS = {
         full: [
-            'Translate like a novelist writing natively in the target language, not word for word.',
             'Keep every fact, name, action and the order of events. Never add, drop, soften or summarize. No notes or comments.',
-            'Narration: smooth prose in the source\'s tense and point of view. Dialogue: natural spoken forms; keep interjections, stammers, cut-offs and emphasis.',
-            'Give each character one consistent register and one way of addressing each person; do not flatten voices.',
-            'Reorder clauses into natural order and avoid translationese (needless pronouns, stiff passives). Carry idioms, jokes, curses, sound effects and titles over by their effect, in native forms.',
-            'Render names and recurring terms the same way every time. Leave code, URLs and anything you are unsure of as in the source.',
+            'Narration: smooth prose in the source\'s tense and point of view. Dialogue: keep interjections, stammers, cut-offs and emphasis.',
+            'Give each character one way of addressing each person; do not flatten voices.',
+            'Reorder clauses into natural order and avoid stiff passives. Carry idioms, jokes, curses, sound effects and titles over by their effect, in native forms.',
+            'Leave code, URLs and anything you are unsure of as in the source.',
         ].join('\n'),
         short: [
-            'Keep every fact, name and the order of events; never add or drop content. Write the way a native novelist would, not word for word: carry idioms, jokes, sound effects and terms of address over by their effect.',
-            'Keep each speaker\'s voice and politeness level the same from line to line. Leave names, code and anything you are unsure of as in the source. No notes or explanations.',
+            'Keep every fact, name and the order of events; never add or drop content. Carry idioms, jokes, sound effects and terms of address over by their effect.',
+            'Leave code and anything you are unsure of as in the source. No notes or explanations.',
         ].join('\n'),
     };
     const DEFAULT_GUIDE = GUIDE_PRESETS.full;
 
-    // Per-language hints (only the target's line is sent).
+    // Always sent, whatever guide is picked. No "think first" step: it only helps very large models and costs tokens.
+    const QUALITY_LINES = (langName) => [
+        'Translate the segments as one continuous passage; read all of them first and use the surrounding segments as context.',
+        `Translate for meaning and flow, not word by word. Avoid translationese; it must read like natural ${langName} prose.`,
+        'Keep the source rhythm: short clipped sentences stay short; long flowing ones may stay long. Do not smooth out the author\'s voice.',
+        'Keep names, terms and each character\'s speech level identical across the chat.',
+        'Dialogue must sound like real people talking.',
+    ];
+
+    // Per-language lines (only the target's are sent).
     const LANG_TIPS = {
-        Korean: 'Korean: fix a speech level per character and relationship (banmal, haeyo-che, hasipsio-che, archaic hao-che) and keep it. Drop subjects and he/she where clear. Narration in -da style. Native onomatopoeia and mimetic words.',
+        Korean: [
+            'Do not overuse 그/그녀/그들. Prefer the name, a form of address, or omit the subject where Korean naturally would.',
+            'Speech level comes from the relationship between speaker and listener. Do NOT default to 존댓말. Friends, lovers, family and rivals usually use 반말 unless the source or notes say otherwise.',
+            'Narration in -da style. Native onomatopoeia and mimetic words.',
+        ].join('\n'),
         Japanese: 'Japanese specifics: keep each character\'s speech style (polite or casual, first-person pronoun) consistent.',
     };
 
@@ -655,17 +690,19 @@
         return GUIDE_PRESETS[s.guidePreset] ?? DEFAULT_GUIDE;
     }
 
-    function buildSystemPrompt(langName, glossary, styles, ref = '') {
+    function buildSystemPrompt(langName, glossary, styles, ref = '', context = false) {
         const parts = [
             `Translate each <s> segment of roleplay fiction into ${langName}.`,
             'Reply only with lines of the form <s id="N">translation</s>, same ids, one line each. Never merge, split or skip segments.',
             'Keep Markdown markers, HTML tags, {{macros}} and quotation marks. Copy segments that need no translation unchanged.',
+            ...QUALITY_LINES(langName),
             currentGuide(),
         ];
         const tip = LANG_TIPS[langName];
         if (tip) parts.push(tip);
+        if (context) parts.push('Text inside <context> is the surrounding passage, for reference only. Do not translate it or include it in the reply.');
         if (ref) {
-            parts.push('How these characters talk: speech level; quirks for those speaking here. Keep it; do not copy these notes into the reply:');
+            parts.push('How these characters talk (speech level; quirks for those speaking here; register toward specific people). Keep it; do not copy these notes into the reply:');
             parts.push(ref);
         }
         if (glossary.size) {
@@ -674,7 +711,7 @@
         }
         const tail = [];
         if (settings().autoGlossary) tail.push('<g>source = translation</g> per name or term not in the glossary');
-        if (settings().refOn) tail.push(`<v>Name = speech level | quirks, a few English words</v> per character not noted above`);
+        if (settings().refOn) tail.push('<v>Name = speech level | quirks, a few English words | to Name: speech level</v> per character not noted above');
         if (tail.length) parts.push(`After all segments, add only new items, one per line: ${tail.join('; ')}.`);
         if (styles.length) {
             parts.push('Reader\'s notes on tone and wording (later notes win; the reply format above still applies):');
@@ -702,14 +739,15 @@
         return out;
     }
 
-    async function sendOnce(bodies, s, ref = '') {
+    async function sendOnce(bodies, s, ref = '', context = '') {
         const c = ctx();
         const service = c.ConnectionManagerRequestService;
         if (!service) throw new Error('이 실리태번 버전에는 연결 프로필 기능이 없어요.');
         const langName = LANGS[s.target]?.en ?? 'Korean';
         const joined = bodies.join('\n');
-        const system = buildSystemPrompt(langName, pickGlossary(currentGlossary(joined), joined), currentStyle(joined), ref);
-        const user = bodies.map((b, i) => `<s id="${i + 1}">${b}</s>`).join('\n');
+        const system = buildSystemPrompt(langName, pickGlossary(currentGlossary(joined), joined), currentStyle(joined), ref, !!context);
+        const segs = bodies.map((b, i) => `<s id="${i + 1}">${b}</s>`).join('\n');
+        const user = context ? `<context>\n${context}\n</context>\n${segs}` : segs;
         const messages = [
             { role: 'system', content: system },
             { role: 'user', content: user },
@@ -721,6 +759,7 @@
             { includePreset: false, includeInstruct: false },
             { temperature: 0.3 },
         );
+        countTokens(messages, res);
         const { rest, terms, voices } = takeTags(typeof res === 'string' ? res : res?.content);
         if (terms.length) addAutoTerms(terms, joined);
         if (voices.length) addVoices(voices, joined);
@@ -729,7 +768,7 @@
     }
 
     // Translates a list of line bodies; missing lines get one more request with just those lines.
-    async function translateBodies(bodies, s, ref = '') {
+    async function translateBodies(bodies, s, ref = '', context = '') {
         const results = new Array(bodies.length);
         const batches = [];
         let cur = [];
@@ -746,15 +785,53 @@
         if (cur.length) batches.push(cur);
 
         for (const batch of batches) {
-            const first = await sendOnce(batch.map((i) => bodies[i]), s, ref);
+            const first = await sendOnce(batch.map((i) => bodies[i]), s, ref, context);
             batch.forEach((i, j) => { results[i] = first[j]; });
             const missing = batch.filter((i) => !results[i]);
             if (missing.length) {
-                const retry = await sendOnce(missing.map((i) => bodies[i]), s, ref);
+                const retry = await sendOnce(missing.map((i) => bodies[i]), s, ref, context);
                 missing.forEach((i, j) => { results[i] = retry[j]; });
             }
         }
         return results;
+    }
+
+    // ---------- tokens used, per chat ----------
+    // Connection profiles hand back only the text, so most of the time this is an estimate from the length:
+    // about one token per Korean/Chinese/Japanese character and one per four other characters.
+    function estTokens(text) {
+        const t = String(text ?? '');
+        const wide = (t.match(/[ᄀ-ᇿ぀-ヿ㐀-鿿가-힯豈-﫿]/g) ?? []).length;
+        return Math.ceil(wide + (t.length - wide) / 4);
+    }
+
+    function countTokens(messages, res) {
+        const u = res?.usage;
+        const sent = Number(u?.prompt_tokens ?? u?.input_tokens);
+        const got = Number(u?.completion_tokens ?? u?.output_tokens);
+        const exact = Number.isFinite(sent) && Number.isFinite(got);
+        const out = typeof res === 'string' ? res : res?.content;
+        const add = {
+            in: exact ? sent : messages.reduce((n, m) => n + estTokens(m.content), 0),
+            out: exact ? got : estTokens(out),
+        };
+        const t = chatMeta().tokens ?? {};
+        if (!setChatMeta({ tokens: { in: (t.in ?? 0) + add.in, out: (t.out ?? 0) + add.out, n: (t.n ?? 0) + 1, est: !!t.est || !exact } })) return;
+        syncChatRows();
+    }
+
+    // 12345 -> "1.2만", 3456 -> "3,456"
+    function fmtTokens(n) {
+        n = Math.round(Number(n) || 0);
+        if (n >= 10000) return `${(n / 10000).toFixed(n >= 100000 ? 0 : 1).replace(/\.0$/, '')}만`;
+        return n.toLocaleString('en-US');
+    }
+
+    function tokenText() {
+        const t = chatMeta().tokens;
+        if (!t?.n) return '아직 없어요';
+        const about = t.est ? '약 ' : '';
+        return `보냄 ${about}${fmtTokens(t.in)} · 받음 ${about}${fmtTokens(t.out)}`;
     }
 
     function errorText(e) {
@@ -818,7 +895,10 @@
         const mes = msg.mes;
         const lines = parseLines(mes, s.target);
         const store = msg.extra?.[ID];
-        const cache = (!force && store?.t === s.target && store.c) ? { ...store.c } : {};
+        const same = store?.t === s.target && store.c;
+        // lines the reader fixed by hand stay as they are, even on 🔄 처음부터 다시 번역
+        const locked = same ? (store.lock ?? []).filter((k) => k in store.c) : [];
+        const cache = same ? (force ? Object.fromEntries(locked.map((k) => [k, store.c[k]])) : { ...store.c }) : {};
         const todo = [];
         const seen = new Set();
         for (const l of lines) {
@@ -827,12 +907,15 @@
                 todo.push(l);
             }
         }
+        const context = neighbours(lines, todo, cache);
 
         busy.add(id);
         syncButton(id);
         try {
             if (todo.length) {
-                const out = await translateBodies(todo.map((l) => l.body), s, (await ensureVoice(msg, s), pickVoices(todo.map((l) => l.body).join('\n'), msg.name)));
+                await ensureVoice(msg, s);
+                const ref = pickVoices([...todo.map((l) => l.body), context].join('\n'), msg.name);
+                const out = await translateBodies(todo.map((l) => l.body), s, ref, context);
                 todo.forEach((l, i) => { if (out[i]) cache[l.key] = out[i]; });
                 const failed = out.filter((x) => !x).length;
                 if (failed && !quiet) toastr.warning(`${failed}줄은 번역이 안 와서 원문 그대로 뒀어요. 🔄 다시 번역으로 한 번 더 해 볼 수 있어요.`, NAME);
@@ -845,6 +928,8 @@
             for (const l of lines) if (l.kind === 'tr' && l.key in cache) keep[l.key] = cache[l.key];
             msg.extra = msg.extra || {};
             msg.extra[ID] = { t: s.target, c: keep };
+            const lockKeep = locked.filter((k) => k in keep);
+            if (lockKeep.length) msg.extra[ID].lock = lockKeep;
             const text = buildDisplay(lines, keep, s.view);
             if (!todo.length && text && text === msg.extra.display_text) return; // nothing new (e.g. greeting reopened)
             if (text) msg.extra.display_text = text;
@@ -861,43 +946,69 @@
         }
     }
 
+    // When only some lines are sent again (an edited message), the untouched lines around them go along
+    // as <context>, two before and two after each, so the new lines fit the passage. Not translated.
+    const CONTEXT_AROUND = 2;
+    const CONTEXT_CHARS = 1200;
+    function neighbours(lines, todo, cache) {
+        const tr = lines.filter((l) => l.kind === 'tr');
+        if (!todo.length || !tr.some((l) => l.key in cache)) return '';
+        const send = new Set(todo.map((l) => l.key));
+        const pick = new Set();
+        tr.forEach((l, i) => {
+            if (!send.has(l.key)) return;
+            for (let j = Math.max(0, i - CONTEXT_AROUND); j <= Math.min(tr.length - 1, i + CONTEXT_AROUND); j++) {
+                if (!send.has(tr[j].key)) pick.add(j);
+            }
+        });
+        const out = [];
+        let used = 0;
+        for (const j of [...pick].sort((a, b) => a - b)) {
+            const body = tr[j].body;
+            if (used + body.length > CONTEXT_CHARS) break;
+            out.push(body);
+            used += body.length + 1;
+        }
+        return out.join('\n');
+    }
+
     function applyFlip(id) {
         const el = mesEl(id);
         if (el) el.classList.toggle('rs-flip', flipped.has(Number(id)));
     }
 
+    // The 📜 mark next to the name: accent color while the translation shows, dim on the original, blinking while working.
     function syncButton(id) {
         const el = mesEl(id);
         if (!el) return;
-        const btn = el.querySelector('.rs-btn');
-        if (!btn) return;
-        const msg = ctx().chat?.[Number(id)];
-        const working = busy.has(Number(id));
-        btn.classList.toggle('rs-busy', working);
-        const done = isTranslated(msg);
-        btn.classList.toggle('rs-done', done);
-        btn.title = working ? '번역하는 중…' : done ? (flipped.has(Number(id)) ? '번역 보기' : '원문 보기') : '번역하기';
+        const btn = el.querySelector('.rs-mark');
+        if (btn) {
+            const msg = ctx().chat?.[Number(id)];
+            const working = busy.has(Number(id));
+            const done = isTranslated(msg);
+            btn.classList.toggle('rs-busy', working);
+            btn.classList.toggle('rs-done', done && !flipped.has(Number(id)));
+            btn.title = working ? '번역하는 중…' : done ? (flipped.has(Number(id)) ? '번역 보기' : '원문 보기') : '번역하기';
+        }
         applyFlip(id);
     }
 
     // ---------- message buttons ----------
-    function buttonHtml() {
-        return '<div class="mes_button rs-btn" title="번역하기"><i class="rs-orb fa-solid fa-scroll"></i></div>';
-    }
-    function redoHtml() {
-        return '<div class="mes_button rs-redo fa-solid fa-rotate" title="📜 처음부터 다시 번역"></div>';
-    }
+    const MARK_HTML = '<div class="rs-mark" role="button" tabindex="0" title="번역하기"><i class="fa-solid fa-scroll"></i></div>';
+    const REDO_HTML = '<div class="mes_button rs-redo fa-solid fa-rotate" title="📜 처음부터 다시 번역"></div>';
+    const FIX_HTML = '<div class="mes_button rs-fix fa-solid fa-pen-to-square" title="📜 번역 고치기"></div>';
 
     function addButtonsTo(root) {
-        const buttons = root.querySelector('.mes_buttons');
-        if (!buttons) return;
-        buttons.querySelector('.rs-btn.fa-language')?.remove();   // 1.1.0 and older used a Font Awesome icon
-        if (!buttons.querySelector('.rs-btn')) {
-            const edit = buttons.querySelector('.mes_edit');
-            (edit ?? buttons.lastElementChild)?.insertAdjacentHTML(edit ? 'beforebegin' : 'afterend', buttonHtml());
+        // 1.1.x put the 📜 button in the message button row, hidden behind … on phones
+        root.querySelectorAll('.mes_buttons .rs-btn').forEach((b) => b.remove());
+        if (!root.querySelector('.rs-mark')) {
+            const name = root.querySelector('.ch_name .name_text') ?? root.querySelector('.name_text');
+            if (name) name.insertAdjacentHTML('afterend', MARK_HTML);
+            else root.querySelector('.mes_block')?.insertAdjacentHTML('afterbegin', MARK_HTML);
         }
         const extra = root.querySelector('.extraMesButtons');
-        if (extra && !extra.querySelector('.rs-redo')) extra.insertAdjacentHTML('afterbegin', redoHtml());
+        if (extra && !extra.querySelector('.rs-fix')) extra.insertAdjacentHTML('afterbegin', FIX_HTML);
+        if (extra && !extra.querySelector('.rs-redo')) extra.insertAdjacentHTML('afterbegin', REDO_HTML);
     }
 
     function installButtons() {
@@ -910,42 +1021,129 @@
         });
     }
 
+    // Original <-> translation for the whole message, in any view. Untranslated: translate now.
+    function toggleMessage(id) {
+        const msg = ctx().chat?.[id];
+        if (!canTranslate(msg) || busy.has(id)) return;
+        if (isTranslated(msg)) {
+            if (flipped.has(id)) flipped.delete(id);
+            else flipped.add(id);
+            syncButton(id);
+        } else {
+            flipped.delete(id);
+            translateMessage(id);
+        }
+    }
+
     function onChatClick(ev) {
         const t = ev.target;
         if (!(t instanceof Element)) return;
-        const btn = t.closest('.rs-btn');
-        if (btn) {
-            ev.stopPropagation();
-            const id = Number(btn.closest('.mes')?.getAttribute('mesid'));
-            if (Number.isNaN(id)) return;
-            const msg = ctx().chat?.[id];
-            if (busy.has(id)) return;
-            if (isTranslated(msg)) {
-                if (flipped.has(id)) flipped.delete(id);
-                else flipped.add(id);
-                syncButton(id);
-            } else {
-                flipped.delete(id);
-                translateMessage(id);
-            }
+        const hit = t.closest('.rs-mark, .rs-redo, .rs-fix');
+        if (!hit) return;
+        ev.stopPropagation();
+        const id = Number(hit.closest('.mes')?.getAttribute('mesid'));
+        if (Number.isNaN(id)) return;
+        if (hit.classList.contains('rs-mark')) toggleMessage(id);
+        else if (hit.classList.contains('rs-redo')) {
+            flipped.delete(id);
+            translateMessage(id, { force: true });
+        } else fixTranslation(id);
+    }
+
+    function onChatKey(ev) {
+        if ((ev.key === 'Enter' || ev.key === ' ') && ev.target instanceof Element && ev.target.classList.contains('rs-mark')) {
+            ev.preventDefault();
+            onChatClick(ev);
+        }
+    }
+
+    // ---------- fixing a translation by hand ----------
+    const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    // Each translated line in a box; changed lines are saved and locked so 🔄 does not replace them.
+    async function fixTranslation(id) {
+        const c = ctx();
+        const msg = c.chat?.[id];
+        const store = msg?.extra?.[ID];
+        if (!isTranslated(msg) || !store?.c) {
+            toastr.info('번역된 메시지에서만 고칠 수 있어요.', NAME);
             return;
         }
-        const redo = t.closest('.rs-redo');
-        if (redo) {
-            ev.stopPropagation();
-            const id = Number(redo.closest('.mes')?.getAttribute('mesid'));
-            if (!Number.isNaN(id)) {
-                flipped.delete(id);
-                translateMessage(id, { force: true });
+        const lines = parseLines(msg.mes, settings().target).filter((l) => l.kind === 'tr' && typeof store.c[l.key] === 'string');
+        const seen = new Set();
+        const rows = lines.filter((l) => !seen.has(l.key) && seen.add(l.key));
+        const box = document.createElement('div');
+        box.className = 'rs-pop rs-fixbox';
+        box.innerHTML = `<h3 class="rs-pop-h">번역 고치기</h3><p class="rs-pop-sub">고친 줄은 다시 번역해도 그대로 남아요.</p>`
+            + rows.map((l) => `<label class="rs-fixrow"><small>${esc(l.body)}</small>`
+                + `<textarea class="text_pole" rows="2" data-key="${l.key}">${esc(store.c[l.key])}</textarea></label>`).join('');
+        box.querySelectorAll('textarea').forEach((ta) => {
+            growRows(ta);
+            ta.addEventListener('input', () => growRows(ta));
+            ta.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.stopPropagation(); });
+        });
+        const ok = await showPopup(box, { okButton: '저장', cancelButton: '취소', wide: true });
+        if (ok !== c.POPUP_RESULT?.AFFIRMATIVE && ok !== true && ok !== 1) return;
+        const changed = [];
+        box.querySelectorAll('textarea').forEach((ta) => {
+            const v = ta.value.replace(/\s*\n\s*/g, ' ').trim();
+            const old = store.c[ta.dataset.key];
+            if (v && v !== old) changed.push([ta.dataset.key, old, v]);
+        });
+        if (!changed.length) return;
+        if (c.chat?.[id] !== msg) return;
+        for (const [key, , v] of changed) store.c[key] = v;
+        store.lock = [...new Set([...(store.lock ?? []), ...changed.map(([k]) => k)])];
+        rebuild(id, msg);
+        await c.saveChat();
+        toastr.success(`${changed.length}줄을 고쳤어요. 다시 번역해도 그대로 남아요.`, NAME);
+        await offerTerm(changed);
+    }
+
+    // "미나가 웃었다" -> "민아가 웃었다" gives ["미나", "민아"]: the changed word, without a shared ending.
+    function changedWord(a, b) {
+        let i = 0;
+        while (i < a.length && i < b.length && a[i] === b[i]) i++;
+        let j = 0;
+        while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+        const edge = /[\s.,!?;:'"“”‘’()\[\]「」『』…~\-]/;
+        while (i > 0 && !edge.test(a[i - 1])) i--;
+        let ea = a.length - j;
+        let eb = b.length - j;
+        while (ea < a.length && !edge.test(a[ea])) ea++;
+        while (eb < b.length && !edge.test(b[eb])) eb++;
+        let o = a.slice(i, ea);
+        let n = b.slice(i, eb);
+        let k = 0;
+        while (k < o.length - 1 && k < n.length - 1 && o[o.length - 1 - k] === n[n.length - 1 - k]) k++;
+        if (k) { o = o.slice(0, -k); n = n.slice(0, -k); }
+        return [o.trim(), n.trim()];
+    }
+
+    const looksLikeTerm = (t) => t.length >= 1 && t.length <= 20 && t.split(/\s+/).length <= 3 && !/[.,!?;:。、！？…"“”]/.test(t);
+
+    // Once per save: when the fix looks like a name or term, offer to put it in the prompt's glossary.
+    async function offerTerm(changed) {
+        for (const [, old, now] of changed) {
+            const [o, n] = changedWord(String(old), now);
+            if (!o || !n || o === n || !looksLikeTerm(o) || !looksLikeTerm(n)) continue;
+            const known = [...currentGlossaryAll()].find(([, v]) => v.toLowerCase() === o.toLowerCase());
+            const p = inUsePreset();
+            const src = await askName(`용어집에 넣을까요? '${o}' → '${n}'`, known?.[0] ?? '', `'${p.name}' 프롬프트 용어집에 넣어요. 원문 표기를 확인해 주세요.`);
+            const key = String(src ?? '').trim();
+            if (!key) return;
+            const map = parseGlossary(p.glossary);
+            for (const k of [...map.keys()]) if (k.toLowerCase() === key.toLowerCase()) map.delete(k);
+            map.set(key, n);
+            savePreset({ glossary: [...map].map(([k, v]) => `${k} = ${v}`).join('\n') }, p);
+            // the typed entry wins anyway; drop the collected one so the two lists agree
+            const auto = parseGlossary(chatMeta().autoGlossary);
+            if ([...auto.keys()].some((k) => k.toLowerCase() === key.toLowerCase())) {
+                setChatMeta({ autoGlossary: [...auto].filter(([k]) => k.toLowerCase() !== key.toLowerCase()).map(([k, v]) => `${k} = ${v}`).join('\n') });
             }
+            syncPanel();
+            toastr.success(`용어집에 넣었어요: ${key} → ${n}`, NAME);
             return;
-        }
-        // views 2, 4, 5: tap a line to peek at its original
-        const line = t.closest('.mes_text .custom-rs-l');
-        if (line && document.body.classList.contains('rs-tap')) {
-            if (t.closest('a, button, input, textarea, select, summary, iframe')) return;
-            if (String(window.getSelection?.() ?? '').length) return;
-            line.classList.toggle('rs-open');
         }
     }
 
@@ -980,6 +1178,8 @@
         refreshScopeUI();
         // ST can finish setting the current character a moment after this event; look again.
         setTimeout(refreshScopeUI, 400);
+        // messages saved with another view (or a 1.1.x view) are drawn again from their cache
+        rebuildAll().catch((e) => console.error(`[${ID}] rebuild`, e));
     }
 
     async function rebuildAll() {
@@ -1008,11 +1208,79 @@
         toastr.success('이 채팅의 번역을 지웠어요.', NAME);
     }
 
+    // ---------- my own message: Korean -> the chat's language (wand menu, off by default) ----------
+    const MINE_LANGS = { en: 'English', ja: 'Japanese', zh: 'Chinese', ru: 'Russian' };
+
+    function minePrompt(langName, glossary) {
+        const parts = [
+            `Translate the user's own roleplay message into ${langName}, to be sent in a story written in ${langName}.`,
+            'Keep the meaning, tone and register; write it the way a native writer of that story would. Keep Markdown, *actions*, quotation marks, HTML tags and {{macros}}.',
+            'Reply with the translation only: no notes, no quotes around it.',
+        ];
+        if (glossary.size) {
+            parts.push('Glossary (use these):');
+            for (const [src, dst] of glossary) parts.push(`- ${src} => ${dst}`);
+        }
+        return parts.join('\n');
+    }
+
+    let mineBusy = false;
+    async function translateMine() {
+        const s = settings();
+        const c = ctx();
+        const box = document.getElementById('send_textarea');
+        const text = String(box?.value ?? '').trim();
+        if (!box || !text) {
+            toastr.info('입력창에 번역할 글을 먼저 써 주세요.', NAME);
+            return;
+        }
+        if (!s.profile) {
+            toastr.warning('📜 로제타 설정에서 번역 모델(연결 프로필)을 먼저 골라 주세요.', NAME);
+            return;
+        }
+        const bot = lastBotMessage();
+        const lang = MINE_LANGS[detectLang(bot?.mes ?? '')];
+        if (!lang) {
+            toastr.info('직전 AI 답이 한국어이거나 없어서, 어느 말로 바꿀지 모르겠어요.', NAME);
+            return;
+        }
+        if (mineBusy) return;
+        mineBusy = true;
+        syncWand();
+        try {
+            // the glossary the other way round: Korean form -> source spelling
+            const back = new Map([...currentGlossary(bot.mes)].map(([k, v]) => [v, k]));
+            const messages = [
+                { role: 'system', content: minePrompt(lang, pickGlossary(back, text)) },
+                { role: 'user', content: text },
+            ];
+            const res = await c.ConnectionManagerRequestService.sendRequest(
+                s.profile, messages, Number(s.maxTokens) || DEFAULTS.maxTokens,
+                { includePreset: false, includeInstruct: false }, { temperature: 0.3 },
+            );
+            countTokens(messages, res);
+            const out = String((typeof res === 'string' ? res : res?.content) ?? '')
+                .replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
+            if (!out) throw new Error('빈 답이 왔어요');
+            if (String(box.value).trim() !== text) return; // the reader kept typing; don't overwrite
+            box.value = out;
+            box.dispatchEvent(new Event('input', { bubbles: true }));
+            toastr.success(`${lang === 'English' ? '영어' : lang === 'Japanese' ? '일본어' : lang === 'Chinese' ? '중국어' : '러시아어'}로 바꿨어요. 보내기는 직접 눌러 주세요.`, NAME);
+        } catch (e) {
+            console.error(`[${ID}] my message`, e);
+            toastr.error(`내 글을 번역하지 못했어요: ${errorText(e)}`, NAME);
+        } finally {
+            mineBusy = false;
+            syncWand();
+        }
+    }
+
     // ---------- wand menu (input bar) ----------
     function wandHtml() {
         return `<div id="${ID}_wand_container" class="extension_container">`
             + `<div id="${ID}_wand_toggle" class="list-group-item flex-container flexGap5" title="번역 켜고 끄기"><div class="extensionsMenuExtensionButton rs-wand-orb fa-solid fa-scroll"></div><span></span></div>`
             + `<div id="${ID}_wand_view" class="list-group-item flex-container flexGap5" title="누를 때마다 다음 보기 방식으로 바뀌어요"><div class="extensionsMenuExtensionButton fa-solid fa-eye"></div><span></span></div>`
+            + `<div id="${ID}_wand_mine" class="list-group-item flex-container flexGap5" title="입력창의 한국어를 지금 채팅의 원문 언어로 바꿔요"><div class="extensionsMenuExtensionButton fa-solid fa-language"></div><span>내 글 번역</span></div>`
             + '</div>';
     }
 
@@ -1031,6 +1299,7 @@
                 toastr.info(`보기: ${next[1]}`, NAME);
                 await setView(next[0]);
             });
+            document.getElementById(`${ID}_wand_mine`).addEventListener('click', () => translateMine());
         }
         syncWand();
         return true;
@@ -1046,9 +1315,12 @@
         t.classList.toggle('rs-wand-off', !s.enabled);
         const v = VIEWS.find(([n]) => n === Number(s.view)) ?? VIEWS[0];
         box.querySelector(`#${ID}_wand_view span`).textContent = `보기: ${v[1]}`;
+        const mine = box.querySelector(`#${ID}_wand_mine`);
+        mine.style.display = s.mineOn && s.enabled ? '' : 'none';
+        mine.querySelector('span').textContent = mineBusy ? '내 글 번역 중…' : '내 글 번역';
     }
 
-    // Shared by the settings panel and the wand menu.
+    // Shared by the settings panel, the wand menu and /rosetta.
     function setEnabled(on) {
         settings().enabled = !!on;
         saveSettings();
@@ -1060,91 +1332,122 @@
     async function setView(v) {
         settings().view = Number(v);
         saveSettings();
-        const sel = document.getElementById(`${ID}_view`);
-        if (sel) sel.value = String(v);
         applyBodyClasses();
-        syncViewHint();
+        syncViewUI();
         await rebuildAll();
     }
 
-    // ---------- settings panel ----------
+    // ---------- slash command ----------
+    const VIEW_WORDS = { 원문병기: 1, 번역문: 2, 대사병기: 3, 1: 1, 2: 2, 3: 3 };
+    const HELP = [
+        '/rosetta — 이 도움말',
+        '/rosetta on, /rosetta off — 켜고 끄기',
+        '/rosetta last — 마지막 AI 답 번역 (번역돼 있으면 원문 ↔ 번역)',
+        '/rosetta view 원문병기|번역문|대사병기 — 보기 방식 바꾸기',
+    ];
+
+    async function onSlash(_args, value) {
+        const words = String(value ?? '').trim().split(/\s+/).filter(Boolean);
+        const cmd = (words[0] ?? '').toLowerCase();
+        if (cmd === 'on' || cmd === 'off') {
+            setEnabled(cmd === 'on');
+            toastr.info(cmd === 'on' ? '로제타를 켰어요.' : '로제타를 껐어요.', NAME);
+            return '';
+        }
+        if (cmd === 'last') {
+            const chat = ctx().chat ?? [];
+            let id = chat.length - 1;
+            while (id >= 0 && !canTranslate(chat[id])) id--;
+            if (id < 0) toastr.info('번역할 AI 답이 없어요.', NAME);
+            else if (!isTranslated(chat[id])) await translateMessage(id);
+            else toggleMessage(id);
+            return '';
+        }
+        if (cmd === 'view') {
+            const v = VIEW_WORDS[words.slice(1).join('')];
+            if (!v) {
+                toastr.warning('보기 방식은 원문병기, 번역문, 대사병기 중에 골라 주세요.', NAME);
+                return '';
+            }
+            await setView(v);
+            toastr.info(`보기: ${VIEWS.find(([n]) => n === v)[1]}`, NAME);
+            return '';
+        }
+        toastr.info(HELP.join('<br>'), NAME, { escapeHtml: false, timeOut: 10000 });
+        return HELP.join('\n');
+    }
+
+    function registerSlash() {
+        const c = ctx();
+        const { SlashCommandParser, SlashCommand, SlashCommandArgument, ARGUMENT_TYPE } = c;
+        if (!SlashCommandParser?.addCommandObject || !SlashCommand?.fromProps) return;
+        try {
+            SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+                name: ID,
+                callback: onSlash,
+                returns: 'nothing, or this help as text',
+                unnamedArgumentList: [SlashCommandArgument.fromProps({
+                    description: 'on | off | last | view 원문병기|번역문|대사병기',
+                    typeList: [ARGUMENT_TYPE.STRING],
+                    isRequired: false,
+                })],
+                helpString: `<div>📜 로제타</div><ul>${HELP.map((h) => `<li><code>${esc(h.split(' — ')[0])}</code> ${esc(h.split(' — ')[1])}</li>`).join('')}</ul>`,
+            }));
+        } catch (e) {
+            console.warn(`[${ID}] slash command not registered`, e);
+        }
+    }
+
+    // ---------- settings panel: one screen, no tabs ----------
     function applyBodyClasses() {
         const s = settings();
         const b = document.body;
         for (const [v] of VIEWS) b.classList.toggle(`rs-view-${v}`, Number(s.view) === v);
-        b.classList.toggle('rs-tap', TAP_VIEWS.includes(Number(s.view)));
         b.classList.toggle('rs-off', !s.enabled);
-        const badge = document.getElementById(`${ID}_badge`);
-        if (badge) {
-            badge.textContent = s.enabled ? '켜짐' : '꺼짐';
-            badge.classList.toggle('rs-badge-off', !s.enabled);
-        }
         syncWand();
     }
-
-    const TABS = [['main', '기본'], ['preset', '프리셋'], ['chat', '이 채팅']];
 
     const escAttr = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
     function rowHtml(kind, k = '', v = '', auto = false) {
-        const ph = kind === 'voice' ? ['이름 (별명은 쉼표로)', '말투 (예: 반말, 말끝을 흐림)'] : ['원문', '번역'];
         return `<div class="rs-pair${auto ? ' rs-auto' : ''}" data-auto="${auto ? 1 : 0}">`
-            + `<input class="text_pole rs-k" value="${escAttr(k)}" placeholder="${ph[0]}">`
-            + `<span class="rs-arrow">${kind === 'voice' ? '·' : '→'}</span>`
-            + `<input class="text_pole rs-v" value="${escAttr(v)}" placeholder="${ph[1]}">`
-            + (auto ? '<span class="rs-tag" title="번역하다 자동으로 모은 거예요">자동</span>' : '')
+            + `<input class="text_pole rs-k" value="${escAttr(k)}" placeholder="원문">`
+            + '<span class="rs-arrow">→</span>'
+            + `<input class="text_pole rs-v" value="${escAttr(v)}" placeholder="번역">`
             + '<button type="button" class="rs-x" title="지우기"><i class="fa-solid fa-xmark"></i></button></div>';
     }
 
-    function voiceRowHtml(name = '', level = '', note = '') {
+    function voiceRowHtml(name = '', level = '', note = '', rel = '') {
         return '<div class="rs-pair rs-voice" data-auto="0">'
-            + `<input class="text_pole rs-k" value="${escAttr(name)}" placeholder="이름">`
-            + `<input class="text_pole rs-l" value="${escAttr(level)}" placeholder="반말·존댓말 (banmal)">`
+            + `<input class="text_pole rs-k" value="${escAttr(name)}" placeholder="이름 (별명은 쉼표로)">`
+            + `<input class="text_pole rs-l" value="${escAttr(level)}" placeholder="기본 말투 (banmal)">`
+            + '<button type="button" class="rs-x" title="지우기"><i class="fa-solid fa-xmark"></i></button>'
             + `<input class="text_pole rs-v" value="${escAttr(note)}" placeholder="말버릇 (대사할 때만 보내요)">`
-            + '<button type="button" class="rs-x" title="지우기"><i class="fa-solid fa-xmark"></i></button></div>';
+            + `<input class="text_pole rs-r" value="${escAttr(rel)}" placeholder="관계 (to 미나: banmal, to 사장: hasipsio-che)">`
+            + '</div>';
     }
 
-    function listHtml(where, kind, add = true) {
-        return `<div class="rs-list" data-scope="${where}" data-kind="${kind}"></div>`
-            + (add ? `<button type="button" class="menu_button rs-add" data-scope="${where}" data-kind="${kind}"><i class="fa-solid fa-plus"></i><span>추가</span></button>` : '');
+    function listHtml(where, kind, pid = '') {
+        return `<div class="rs-list" data-scope="${where}" data-kind="${kind}"${pid ? ` data-pid="${escAttr(pid)}"` : ''}></div>`
+            + `<button type="button" class="menu_button rs-add" data-scope="${where}" data-kind="${kind}"><i class="fa-solid fa-plus"></i><span>추가</span></button>`;
     }
 
-    // Character voices work by themselves; the rows sit folded away for fixing only.
-    function voiceBox() {
-        return `
-                    <details class="rs-more rs-voices">
-                        <summary>인물 말투 <span id="${ID}_voice_count" class="rs-count"></span></summary>
-                        <small id="${ID}_voice_note" class="rs-hint"></small>
-                        <div class="rs-list" data-scope="chat" data-kind="voice"></div>
-                        <div class="rs-row">
-                            <button type="button" class="menu_button rs-add" data-scope="chat" data-kind="voice"><i class="fa-solid fa-plus"></i><span>추가</span></button>
-                            <button type="button" id="${ID}_voice_make" class="menu_button menu_button_icon" title="봇 카드·로어북을 다시 읽고 빠진 인물과 용어 채우기"><i class="fa-solid fa-rotate"></i><span>카드 다시 읽기</span></button>
-                        </div>
-                    </details>`;
-    }
+    const listPreset = (list) => presets().find((p) => p.id === list?.dataset.pid) ?? inUsePreset();
 
-    // Draws the rows of one list from storage (skipped while the reader is typing in it).
-    function renderRows(where, kind, force = false) {
-        const list = document.querySelector(`#${ID}_settings .rs-list[data-scope="${where}"][data-kind="${kind}"]`);
-        if (!list || (!force && list.contains(document.activeElement))) return;
-        let html = '';
-        if (kind === 'voice') {
-            const voices = getVoices();
-            html = voices.map((v) => voiceRowHtml(v.name, v.level, v.note)).join('');
-            const count = document.getElementById(`${ID}_voice_count`);
-            if (count) count.textContent = voices.length ? `${voices.length}명` : '';
-        } else if (where === 'preset') {
-            const map = parseGlossary(shownPreset().glossary);
-            html = [...map].map(([k, v]) => rowHtml('glossary', k, v)).join('');
-            const count = $id('pset_count');
-            if (count) count.textContent = map.size ? `${map.size}개` : '';
-        } else {
-            const map = parseGlossary(chatMeta().autoGlossary);
-            html = [...map].map(([k, v]) => rowHtml('glossary', k, v)).join('');
-            const count = $id('auto_count');
-            if (count) count.textContent = map.size ? `${map.size}개` : '';
+    // Draws the rows of one list (in an open popup) from storage; skipped while the reader is typing in it.
+    function renderRows(where, kind, force = false, root = document) {
+        const list = root.querySelector(`.rs-list[data-scope="${where}"][data-kind="${kind}"]`);
+        if (!list || (!force && list.contains(document.activeElement))) {
+            syncPanel();
+            return;
         }
-        list.innerHTML = html;
+        if (kind === 'voice') {
+            list.innerHTML = getVoices().map((v) => voiceRowHtml(v.name, v.level, v.note, v.rel)).join('');
+        } else {
+            const map = parseGlossary(where === 'preset' ? listPreset(list).glossary : chatMeta().autoGlossary);
+            list.innerHTML = [...map].map(([k, v]) => rowHtml('glossary', k, v)).join('');
+        }
+        syncPanel();
     }
 
     function readRows(list) {
@@ -1152,7 +1455,7 @@
             k: r.querySelector('.rs-k').value.trim(),
             v: r.querySelector('.rs-v').value.trim(),
             l: r.querySelector('.rs-l')?.value.trim() ?? '',
-            auto: r.dataset.auto === '1',
+            r: r.querySelector('.rs-r')?.value.trim() ?? '',
         }));
     }
 
@@ -1160,179 +1463,180 @@
     async function saveRows(list) {
         const { scope, kind } = list.dataset;
         const rows = readRows(list).filter((r) => r.k);
+        const line = (r) => `${r.k} = ${r.v}`;
         if (kind === 'voice') {
             const before = getVoices().flatMap((v) => nameKeys(v.name));
-            const voices = rows.map((r) => ({ name: r.k, level: r.l, note: r.v }));
+            const voices = rows.map((r) => ({ name: r.k, level: r.l, note: r.v, rel: r.r }));
             const now = new Set(voices.flatMap((v) => nameKeys(v.name)).map((k) => k.toLowerCase()));
             const gone = before.filter((k) => !now.has(k.toLowerCase()));
             setChatMeta({ voices, voiceSkip: [...new Set([...(chatMeta().voiceSkip ?? []), ...gone])].slice(-300) });
-            return;
+        } else if (scope === 'preset') {
+            savePreset({ glossary: rows.filter((r) => r.v).map(line).join('\n') }, listPreset(list));
+        } else {
+            const before = [...parseGlossary(chatMeta().autoGlossary).keys()];
+            const auto = rows.filter((r) => r.v);
+            const now = new Set(auto.map((r) => r.k.toLowerCase()));
+            const gone = before.filter((k) => !now.has(k.toLowerCase()));
+            setChatMeta({
+                autoGlossary: auto.map(line).join('\n'),
+                autoSkip: [...new Set([...(chatMeta().autoSkip ?? []), ...gone])].slice(-500),
+            });
         }
-        const line = (r) => `${r.k} = ${r.v}`;
-        if (scope === 'preset') {
-            savePreset({ glossary: rows.filter((r) => r.v).map(line).join('\n') });
-            const count = $id('pset_count');
-            if (count) count.textContent = rows.filter((r) => r.v).length ? `${rows.filter((r) => r.v).length}개` : '';
-            return;
-        }
-        const before = [...parseGlossary(chatMeta().autoGlossary).keys()];
-        const auto = rows.filter((r) => r.v);
-        const now = new Set(auto.map((r) => r.k.toLowerCase()));
-        const gone = before.filter((k) => !now.has(k.toLowerCase()));
-        setChatMeta({
-            autoGlossary: auto.map(line).join('\n'),
-            autoSkip: [...new Set([...(chatMeta().autoSkip ?? []), ...gone])].slice(-500),
-        });
-        const count = $id('auto_count');
-        if (count) count.textContent = auto.length ? `${auto.length}개` : '';
+        syncPanel();
     }
 
-    // One switch row: label on the left (with an optional short line under it), switch on the right.
+    // Typing, deleting and adding rows in any list inside root.
+    function bindRows(root) {
+        const timers = new WeakMap();
+        const save = (list) => saveRows(list).catch((er) => console.error(`[${ID}] save rows`, er));
+        root.addEventListener('input', (e) => {
+            const list = e.target.closest('.rs-list');
+            if (!list) return;
+            clearTimeout(timers.get(list));
+            timers.set(list, setTimeout(() => save(list), 500));
+        });
+        root.addEventListener('click', (e) => {
+            const x = e.target.closest('.rs-x');
+            if (x) {
+                const list = x.closest('.rs-list');
+                x.closest('.rs-pair').remove();
+                clearTimeout(timers.get(list));
+                save(list);
+                return;
+            }
+            const add = e.target.closest('.rs-add');
+            if (add) {
+                const list = root.querySelector(`.rs-list[data-scope="${add.dataset.scope}"][data-kind="${add.dataset.kind}"]`);
+                list.insertAdjacentHTML('beforeend', add.dataset.kind === 'voice' ? voiceRowHtml() : rowHtml(add.dataset.kind));
+                list.lastElementChild.querySelector('.rs-k').focus();
+            }
+        });
+    }
+
+    // One row: name (+ small line) on the left; value, switch or › on the right.
     function switchHtml(key, label, sub = '') {
         return `<label class="rs-line rs-switch" for="${ID}_${key}">`
             + `<span class="rs-lab">${label}${sub ? `<small>${sub}</small>` : ''}</span>`
             + `<input id="${ID}_${key}" type="checkbox" class="rs-sw"></label>`;
     }
 
+    function navHtml(open, label, sub = '') {
+        return `<button type="button" class="rs-line rs-nav" data-open="${open}">`
+            + `<span class="rs-lab">${label}<small id="${ID}_${open}_sub">${sub}</small></span>`
+            + `<span class="rs-val" id="${ID}_${open}_val"></span><i class="rs-chev fa-solid fa-chevron-right"></i></button>`;
+    }
+
+    // Example for the 보기 chips: what one line of a reply looks like in each view.
+    const SAMPLE = {
+        o1: 'She looked up from the map.',
+        t1: '미나가 지도에서 고개를 들었다.',
+        o2: '"Are you coming or not?"',
+        t2: '"올 거야, 말 거야?"',
+    };
+
+    function sampleHtml(v) {
+        const line = (o, t) => {
+            if (v === 1) return `<p><span>${t}</span><span class="rs-s-o">${o}</span></p>`;
+            if (v === 3 && o.startsWith('"')) return `<p><span>${t}</span> <span class="rs-s-q">${o}</span></p>`;
+            return `<p><span>${t}</span></p>`;
+        };
+        const note = v === 2 ? '<p class="rs-s-note"><i class="fa-solid fa-scroll"></i> 를 누르면 원문</p>' : '';
+        return line(SAMPLE.o1, SAMPLE.t1) + line(SAMPLE.o2, SAMPLE.t2) + note;
+    }
+
     function panelHtml() {
         const langOpts = Object.entries(LANGS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
-        const viewOpts = VIEWS.map(([v, title]) => `<option value="${v}">${title}</option>`).join('');
-        const tabs = TABS.map(([k, label]) => `<button type="button" class="rs-tab" role="tab" data-tab="${k}">${label}</button>`).join('');
+        const chips = VIEWS.map(([v, title]) => `<button type="button" class="rs-chip" role="radio" data-view="${v}">${title}</button>`).join('');
         return `
         <div id="${ID}_settings" class="extension_settings rs-panel">
             <div class="inline-drawer">
                 <div class="inline-drawer-toggle inline-drawer-header">
-                    <b class="rs-title">${NAME}<small id="${ID}_version" class="rs-version"></small><span id="${ID}_badge" class="rs-badge"></span></b>
+                    <b class="rs-title">${NAME}<small id="${ID}_version" class="rs-version"></small></b>
+                    <label class="rs-head-sw" for="${ID}_enabled" title="로제타 켜기">
+                        <input id="${ID}_enabled" type="checkbox" class="rs-sw" aria-label="로제타 켜기">
+                    </label>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                 </div>
                 <div class="inline-drawer-content rs-body">
-                    <div class="rs-group rs-topgroup">
-                        <label class="rs-line rs-switch rs-main" for="${ID}_enabled">
-                            <span class="rs-lab">로제타 켜기</span>
-                            <input id="${ID}_enabled" type="checkbox" class="rs-sw">
-                        </label>
-                        <div class="rs-line">
-                            <label class="rs-lab" for="${ID}_when">언제 번역</label>
-                            <select id="${ID}_when" class="text_pole">
-                                <option value="auto">AI 답이 오면 바로</option>
-                                <option value="button">📜 버튼 누를 때만</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="rs-tabs" role="tablist">${tabs}</div>
-
-                    <div class="rs-pane" data-pane="main">
-                        <div class="rs-sec">
-                            <div class="rs-sec-h">번역</div>
-                            <div class="rs-group">
-                                <div class="rs-line">
-                                    <label class="rs-lab" for="${ID}_target">번역할 말</label>
-                                    <select id="${ID}_target" class="text_pole">${langOpts}</select>
-                                </div>
-                                <div class="rs-line">
-                                    <label class="rs-lab" for="${ID}_view">보기 방식</label>
-                                    <div class="rs-ctl">
-                                        <select id="${ID}_view" class="text_pole">${viewOpts}</select>
-                                        <small id="${ID}_view_hint" class="rs-hint"></small>
-                                    </div>
-                                </div>
-                                <div class="rs-line">
-                                    <label class="rs-lab" for="${ID}_profile" title="맨 위 🔌 화면에서 만든 연결 프로필 중에 골라요">번역 모델</label>
-                                    <div class="rs-ctl">
-                                        <select id="${ID}_profile" class="text_pole"></select>
-                                        <small id="${ID}_profile_note" class="rs-hint rs-warn"></small>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="rs-sec">
-                            <div class="rs-sec-h">번역에 같이 쓰기</div>
-                            <div class="rs-group">
-                                ${switchHtml('gon', '용어집')}
-                                ${switchHtml('aon', '용어 자동 모으기', '번역하다 나온 이름을 채팅에 모아요')}
-                                ${switchHtml('son', '문체 지시')}
-                                ${switchHtml('ron', '인물 말투 맞추기', '봇 카드·로어북에서 말투를 읽어 둬요')}
-                            </div>
-                        </div>
-
-                        <div class="rs-sec">
-                            <div class="rs-sec-h">화면</div>
-                            <div class="rs-group">
-                                ${switchHtml('menu', '마법봉 메뉴에 보이기', '입력창 왼쪽 메뉴에서 켜고 끄기')}
-                            </div>
-                        </div>
-
-                        <details class="rs-more">
-                            <summary>고급 설정</summary>
-                            <div class="rs-line rs-line-plain">
-                                <label class="rs-lab" for="${ID}_max">최대 길이 (토큰)</label>
-                                <input id="${ID}_max" type="number" class="text_pole" min="256" max="32000" step="256">
-                            </div>
-                            <div class="rs-field">
-                                <div class="rs-line rs-line-plain">
-                                    <label class="rs-lab" for="${ID}_preset">기본 지시문</label>
-                                    <div class="rs-row">
-                                        <select id="${ID}_preset" class="text_pole">
-                                            <option value="full">촘촘하게 (권장)</option>
-                                            <option value="short">짧게 (토큰 아끼기)</option>
-                                            <option value="custom">직접 쓰기</option>
-                                        </select>
-                                        <div id="${ID}_guide_reset" class="menu_button menu_button_icon" title="촘촘하게로 되돌리기"><i class="fa-solid fa-rotate-left"></i></div>
-                                    </div>
-                                </div>
-                                <textarea id="${ID}_guide" class="text_pole rs-mono" rows="6"></textarea>
-                                <small class="rs-hint">번역할 때마다 같이 보내는 영어 지시예요. 고치면 '직접 쓰기'로 바뀌어요.</small>
-                            </div>
-                        </details>
-                    </div>
-
-                    <div class="rs-pane" data-pane="preset">
+                    <section class="rs-sec">
+                        <div class="rs-sec-h">번역</div>
                         <div class="rs-group">
-                            ${switchHtml('pauto', '원문 언어로 자동 고르기', '맞는 언어가 없으면 모든 언어용을 써요')}
-                        </div>
-                        <div class="rs-sec">
-                            <div class="rs-sec-h">프리셋</div>
-                            <div class="rs-group">
-                                <div class="rs-line rs-line-full">
-                                    <div class="rs-row">
-                                        <select id="${ID}_pset" class="text_pole" title="고칠 프리셋"></select>
-                                        <div id="${ID}_pset_add" class="menu_button menu_button_icon" title="새 프리셋"><i class="fa-solid fa-plus"></i></div>
-                                        <div id="${ID}_pset_ren" class="menu_button menu_button_icon" title="이름 바꾸기"><i class="fa-solid fa-pen"></i></div>
-                                        <div id="${ID}_pset_del" class="menu_button menu_button_icon" title="지우기"><i class="fa-solid fa-trash-can"></i></div>
-                                    </div>
-                                </div>
-                                <div class="rs-line">
-                                    <label class="rs-lab" for="${ID}_pset_lang">원문 언어</label>
-                                    <select id="${ID}_pset_lang" class="text_pole">${PRESET_LANGS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>
-                                </div>
-                                <div class="rs-line">
-                                    <label class="rs-lab" for="${ID}_pset_style">문체</label>
-                                    <input id="${ID}_pset_style" class="text_pole" placeholder="예) 대사는 반말, 서술은 담담하게">
+                            <div class="rs-line">
+                                <label class="rs-lab" for="${ID}_profile" title="맨 위 🔌 화면에서 만든 연결 프로필 중에 골라요">번역 모델</label>
+                                <div class="rs-ctl">
+                                    <select id="${ID}_profile" class="text_pole"></select>
+                                    <small id="${ID}_profile_note" class="rs-hint rs-warn"></small>
                                 </div>
                             </div>
-                            <small id="${ID}_pset_now" class="rs-hint"></small>
+                            <div class="rs-line">
+                                <label class="rs-lab" for="${ID}_target">이 언어로</label>
+                                <select id="${ID}_target" class="text_pole">${langOpts}</select>
+                            </div>
+                            ${switchHtml('auto', '자동 번역', '끄면 메시지의 📜를 눌렀을 때만')}
                         </div>
-                        <details class="rs-more">
-                            <summary>용어집 <span id="${ID}_pset_count" class="rs-count"></span></summary>
-                            <small class="rs-hint">원문 → 번역 한 줄씩. 번역하다 나온 이름은 '이 채팅'에 알아서 모여요.</small>
-                            ${listHtml('preset', 'glossary')}
-                        </details>
-                    </div>
+                    </section>
 
-                    <div class="rs-pane" data-pane="chat">
-                        <small class="rs-hint">번역하면서 알아서 모은 거예요. 틀린 것만 고치면 돼요.</small>
-                        <details class="rs-more">
-                            <summary>모은 용어 <span id="${ID}_auto_count" class="rs-count"></span></summary>
-                            ${listHtml('chat', 'glossary', false)}
-                        </details>
-                        ${voiceBox()}
-                        <div class="rs-actions">
-                            <div id="${ID}_redraw" class="menu_button menu_button_icon"><i class="fa-solid fa-wand-magic-sparkles"></i><span>보기 다시 적용</span></div>
-                            <div id="${ID}_clear" class="menu_button menu_button_icon"><i class="fa-solid fa-eraser"></i><span>번역 지우기</span></div>
+                    <section class="rs-sec">
+                        <div class="rs-sec-h">보기</div>
+                        <div class="rs-group rs-viewbox">
+                            <div class="rs-chips" role="radiogroup" aria-label="보기 방식">${chips}</div>
+                            <div id="${ID}_sample" class="rs-sample" aria-live="polite"></div>
                         </div>
-                    </div>
+                    </section>
+
+                    <section class="rs-sec">
+                        <div class="rs-sec-h">글맛</div>
+                        <div class="rs-group">
+                            ${navHtml('prompt', '프롬프트', '원문 언어에 맞춰 자동으로 골라요')}
+                            ${navHtml('gloss', '용어집', '원문 → 번역 짝')}
+                            ${navHtml('style', '문체', '')}
+                        </div>
+                    </section>
+
+                    <section class="rs-sec">
+                        <div class="rs-sec-h">이 채팅 · 알아서 모은 것</div>
+                        <div class="rs-group">
+                            ${navHtml('auto_terms', '모은 용어', '번역하다 나온 이름과 용어')}
+                            ${navHtml('voices', '인물 말투', '봇 카드·로어북에서 읽은 말투와 관계')}
+                            <div class="rs-line rs-info">
+                                <span class="rs-lab">번역에 쓴 토큰<small>카드 읽기와 내 글 번역 포함</small></span>
+                                <span class="rs-val" id="${ID}_tokens_val"></span>
+                            </div>
+                        </div>
+                        <div class="rs-actions">
+                            <button type="button" id="${ID}_redraw" class="menu_button">보기 다시 적용</button>
+                            <button type="button" id="${ID}_clear" class="menu_button rs-danger">번역 지우기</button>
+                        </div>
+                    </section>
+
+                    <details class="rs-more">
+                        <summary>더보기 · 고급 설정</summary>
+                        <div class="rs-group">
+                            ${switchHtml('aon', '용어 자동 모으기', '번역하다 나온 이름을 이 채팅에 모아요')}
+                            ${switchHtml('ron', '인물 말투 맞추기', '채팅마다 처음 한 번 카드를 읽어요')}
+                            ${switchHtml('menu', '마법봉 메뉴에 보이기', '입력창 왼쪽 메뉴에서 켜고 끄기')}
+                            ${switchHtml('mine', '내 글 번역', '마법봉 메뉴에서 입력창 글을 원문 언어로. 짧은 글 한 번에 약 100~200토큰')}
+                        </div>
+                        <div class="rs-field">
+                            <div class="rs-line rs-line-plain">
+                                <label class="rs-lab" for="${ID}_preset">번역 지시문</label>
+                                <div class="rs-row">
+                                    <select id="${ID}_preset" class="text_pole">
+                                        <option value="full">촘촘하게 (권장)</option>
+                                        <option value="short">짧게 (토큰 아끼기)</option>
+                                        <option value="custom">직접 쓰기</option>
+                                    </select>
+                                    <button type="button" id="${ID}_guide_reset" class="menu_button">되돌리기</button>
+                                </div>
+                            </div>
+                            <textarea id="${ID}_guide" class="text_pole rs-mono" rows="6"></textarea>
+                            <small class="rs-hint">번역할 때마다 같이 보내는 영어 지시예요. 고치면 '직접 쓰기'로 바뀌어요.</small>
+                        </div>
+                        <div class="rs-line rs-line-plain">
+                            <label class="rs-lab" for="${ID}_max">최대 길이 (토큰)</label>
+                            <input id="${ID}_max" type="number" class="text_pole" min="256" max="32000" step="256">
+                        </div>
+                    </details>
                 </div>
             </div>
         </div>`;
@@ -1342,87 +1646,307 @@
         return document.getElementById(`${ID}_${suffix}`);
     }
 
-    function showTab(tab) {
-        const root = $id('settings');
-        if (!root) return;
-        root.querySelectorAll('.rs-tab').forEach((b) => b.classList.toggle('rs-on', b.dataset.tab === tab));
-        root.querySelectorAll('.rs-pane').forEach((p) => p.classList.toggle('rs-shown', p.dataset.pane === tab));
+    const setText = (suffix, text) => {
+        const el = $id(suffix);
+        if (el) el.textContent = text;
+    };
+
+    // Values on the right of each row; cheap, so called after anything changes.
+    function syncPanel() {
+        const s = settings();
+        if (!$id('settings')) return;
+        const p = inUsePreset();
+        setText('prompt_val', p.name);
+        setText('prompt_sub', s.presetAuto ? '원문 언어에 맞춰 자동으로 골라요' : '언제나 이 프롬프트를 써요');
+        const g = parseGlossary(p.glossary).size;
+        setText('gloss_val', s.glossaryOn ? `${g}개` : '꺼짐');
+        const style = String(p.style ?? '').trim().split('\n')[0];
+        setText('style_sub', style ? clip(style, 40) : '비어 있어요');
+        setText('style_val', s.styleOn ? '' : '꺼짐');
+        syncChatRows();
+    }
+
+    function syncChatRows() {
+        if (!$id('settings')) return;
+        const s = settings();
+        const terms = parseGlossary(chatMeta().autoGlossary).size;
+        setText('auto_terms_val', s.autoGlossary || terms ? `${terms}개` : '꺼짐');
+        const n = getVoices().length;
+        setText('voices_val', s.refOn || n ? `${n}명` : '꺼짐');
+        setText('tokens_val', tokenText());
+    }
+
+    function syncViewUI() {
+        const v = Number(settings().view);
+        document.querySelectorAll(`#${ID}_settings .rs-chip`).forEach((b) => {
+            const on = Number(b.dataset.view) === v;
+            b.classList.toggle('rs-on', on);
+            b.setAttribute('aria-checked', String(on));
+        });
+        const sample = $id('sample');
+        if (sample) sample.innerHTML = sampleHtml(v);
     }
 
     function refreshScopeUI() {
         // Each part on its own, so one bad value can't leave the rest stale.
         const safe = (fn) => { try { fn(); } catch (e) { console.error(`[${ID}] panel refresh`, e); } };
-        safe(syncPresetUI);
+        safe(syncPanel);
         safe(() => renderRows('chat', 'glossary'));
         safe(() => renderRows('chat', 'voice'));
-        const vn = $id('voice_note');
-        if (vn) {
-            vn.textContent = settings().refOn
-                ? '알아서 채워져요. 틀린 것만 고치면 돼요. 지운 인물은 다시 안 모아요.'
-                : '기본 탭에서 인물 말투가 꺼져 있어서 지금은 안 보내요.';
-        }
+        safe(() => renderRows('preset', 'glossary'));
     }
 
-    // The preset picker, its fields and the "지금 채팅은 …" line.
-    function syncPresetUI() {
-        const s = settings();
-        const pick = $id('pset');
-        if (!pick) return;
-        const list = presets();
-        const cur = shownPreset();
-        pick.innerHTML = list.map((p) => `<option value="${escAttr(p.id)}">${escAttr(p.name)} · ${langLabel(p.lang)}</option>`).join('');
-        pick.value = cur.id;
-        $id('pset_lang').value = PRESET_LANGS.some(([v]) => v === cur.lang) ? cur.lang : 'any';
-        const style = $id('pset_style');
-        if (document.activeElement !== style) style.value = String(cur.style ?? '');
-        $id('pset_del').classList.toggle('disabled', list.length < 2);
-        $id('pauto').checked = !!s.presetAuto;
-        // a different preset may be shown now, so redraw even while a row has focus
-        renderRows('preset', 'glossary', pick.dataset.shown !== cur.id);
-        pick.dataset.shown = cur.id;
-        const now = $id('pset_now');
-        if (now) {
-            const msg = lastBotMessage();
-            if (!s.presetAuto) now.textContent = `'${cur.name}' 프리셋만 써요.`;
-            else if (msg?.mes) {
-                const lang = detectLang(msg.mes);
-                now.textContent = `지금 채팅은 ${langLabel(lang)} 글이라 '${presetFor(msg.mes).name}' 프리셋을 써요.`;
-            } else now.textContent = '';
-        }
+    // Grows a text box with its lines (2 to 8), since themes pin textarea heights.
+    function growRows(ta) {
+        const lines = String(ta.value).split('\n').length + (ta.value.length > 60 ? 1 : 0);
+        ta.rows = Math.max(2, Math.min(8, lines));
     }
 
-    async function askName(title, value) {
+    async function askName(title, value, text = '') {
         const c = ctx();
         try {
-            if (c.Popup?.show?.input) return await c.Popup.show.input(title, '', value);
+            if (c.Popup?.show?.input) return await c.Popup.show.input(title, text, value);
         } catch (e) { console.warn(`[${ID}] name popup`, e); }
-        return window.prompt(title, value);
+        return window.prompt(text ? `${title}\n${text}` : title, value);
     }
 
-    function syncViewHint() {
-        const v = VIEWS.find(([n]) => n === Number(settings().view));
-        const hint = $id('view_hint');
-        if (hint && v) hint.textContent = v[2];
+    async function askYes(title, text) {
+        const c = ctx();
+        if (c.Popup?.show?.confirm) return (await c.Popup.show.confirm(title, text)) === (c.POPUP_RESULT?.AFFIRMATIVE ?? 1);
+        return window.confirm(`${title}\n${text}`);
     }
+
+    // SillyTavern popup with our own content; resolves when it closes.
+    async function showPopup(el, opts = {}) {
+        const c = ctx();
+        if (typeof c.Popup === 'function' && c.POPUP_TYPE) {
+            const popup = new c.Popup(el, c.POPUP_TYPE.TEXT, '', { okButton: '닫기', allowVerticalScrolling: true, ...opts });
+            return popup.show();
+        }
+        console.warn(`[${ID}] no Popup in this SillyTavern`);
+        return null;
+    }
+
+    function popupBox(title, sub = '') {
+        const box = document.createElement('div');
+        box.className = 'rs-pop';
+        box.innerHTML = `<h3 class="rs-pop-h">${title}</h3>${sub ? `<p class="rs-pop-sub">${sub}</p>` : ''}`;
+        return box;
+    }
+
+    function bindSwitch(root, key, prop, after) {
+        const el = root.querySelector(`#${ID}_${key}`);
+        if (!el) return;
+        el.checked = !!settings()[prop];
+        el.addEventListener('change', () => {
+            settings()[prop] = el.checked;
+            saveSettings();
+            after?.();
+            syncPanel();
+        });
+    }
+
+    function styleBox(p) {
+        return `<div class="rs-field"><label class="rs-lab" for="${ID}_style_text">문체 메모</label>`
+            + `<textarea id="${ID}_style_text" class="text_pole rs-grow" rows="3" placeholder="예) 대사는 반말, 서술은 담담하게&#10;엔터로 줄을 바꿀 수 있어요">${esc(p.style ?? '')}</textarea>`
+            + '<small class="rs-hint">번역할 때 같이 보내요. 한국어로 써도 돼요.</small></div>';
+    }
+
+    // The preset is fixed when the box is drawn, so switching presets never saves into the wrong one.
+    function bindStyleBox(root, preset) {
+        const ta = root.querySelector(`#${ID}_style_text`);
+        if (!ta) return;
+        let timer = null;
+        growRows(ta);
+        ta.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.stopPropagation(); });
+        ta.addEventListener('input', () => {
+            growRows(ta);
+            clearTimeout(timer);
+            timer = setTimeout(() => { savePreset({ style: ta.value.trim() }, preset); syncPanel(); }, 400);
+        });
+        return () => { clearTimeout(timer); savePreset({ style: ta.value.trim() }, preset); };
+    }
+
+    // 프롬프트: pick, add, rename, delete; language, style and glossary of the picked one.
+    async function openPrompt() {
+        const s = settings();
+        let cur = inUsePreset();
+        const box = popupBox('프롬프트', '원문 언어마다 용어집과 문체를 따로 둘 수 있어요.');
+        box.insertAdjacentHTML('beforeend', `
+            <div class="rs-group">${switchHtml('pauto', '원문 언어로 자동 고르기', '맞는 언어가 없으면 모든 언어용을 써요')}</div>
+            <div class="rs-field">
+                <label class="rs-lab" for="${ID}_pp_pick">고칠 프롬프트</label>
+                <select id="${ID}_pp_pick" class="text_pole"></select>
+                <div class="rs-textbtns">
+                    <button type="button" class="menu_button" data-act="add">새로 만들기</button>
+                    <button type="button" class="menu_button" data-act="ren">이름 바꾸기</button>
+                    <button type="button" class="menu_button rs-danger" data-act="del">지우기</button>
+                </div>
+                <small id="${ID}_pp_now" class="rs-hint"></small>
+            </div>
+            <div class="rs-group">
+                <div class="rs-line">
+                    <label class="rs-lab" for="${ID}_pp_lang">원문 언어</label>
+                    <select id="${ID}_pp_lang" class="text_pole">${PRESET_LANGS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>
+                </div>
+            </div>
+            <div class="rs-style-slot"></div>
+            <div class="rs-field"><span class="rs-lab">용어집 <small>원문 → 번역 한 줄씩</small></span><div class="rs-gloss-slot"></div></div>`);
+        const pick = box.querySelector(`#${ID}_pp_pick`);
+        const lang = box.querySelector(`#${ID}_pp_lang`);
+        let flushStyle = null;
+        const draw = () => {
+            flushStyle?.();
+            const list = presets();
+            pick.innerHTML = list.map((p) => `<option value="${escAttr(p.id)}">${escAttr(p.name)} · ${langLabel(p.lang)}</option>`).join('');
+            pick.value = cur.id;
+            lang.value = PRESET_LANGS.some(([v]) => v === cur.lang) ? cur.lang : 'any';
+            box.querySelector('[data-act="del"]').disabled = list.length < 2;
+            box.querySelector('.rs-style-slot').innerHTML = styleBox(cur);
+            flushStyle = bindStyleBox(box, cur);
+            box.querySelector('.rs-gloss-slot').innerHTML = listHtml('preset', 'glossary', cur.id);
+            renderRows('preset', 'glossary', true, box);
+            const now = box.querySelector(`#${ID}_pp_now`);
+            const msg = lastBotMessage();
+            if (!s.presetAuto) now.textContent = `자동 고르기가 꺼져 있어서 '${shownPreset().name}' 프롬프트만 써요.`;
+            else if (msg?.mes) now.textContent = `지금 채팅은 ${langLabel(detectLang(msg.mes))} 글이라 '${inUsePreset().name}' 프롬프트를 써요.`;
+            else now.textContent = '';
+        };
+        bindSwitch(box, 'pauto', 'presetAuto', () => draw());
+        pick.addEventListener('change', () => {
+            cur = presets().find((p) => p.id === pick.value) ?? cur;
+            s.presetId = cur.id;
+            saveSettings();
+            draw();
+            syncPanel();
+        });
+        lang.addEventListener('change', () => { savePreset({ lang: lang.value }, cur); draw(); syncPanel(); });
+        box.addEventListener('click', async (e) => {
+            const act = e.target.closest('[data-act]')?.dataset.act;
+            if (!act) return;
+            if (act === 'add') {
+                const name = String(await askName('새 프롬프트 이름', `프롬프트 ${presets().length + 1}`) ?? '').trim();
+                if (!name) return;
+                cur = { id: `p${Date.now().toString(36)}`, name: name.slice(0, 30), lang: 'any', glossary: '', style: '' };
+                presets().push(cur);
+                s.presetId = cur.id;
+                saveSettings();
+            } else if (act === 'ren') {
+                const name = String(await askName('프롬프트 이름', cur.name) ?? '').trim();
+                if (!name) return;
+                savePreset({ name: name.slice(0, 30) }, cur);
+            } else if (act === 'del') {
+                const list = presets();
+                if (list.length < 2 || !(await askYes(`'${cur.name}' 프롬프트를 지울까요?`, '용어집과 문체도 같이 지워져요.'))) return;
+                s.presets = list.filter((p) => p !== cur);
+                cur = s.presets[0];
+                s.presetId = cur.id;
+                saveSettings();
+            }
+            draw();
+            syncPanel();
+        });
+        bindRows(box);
+        draw();
+        await showPopup(box);
+        flushStyle?.();
+        syncPanel();
+    }
+
+    async function openGloss() {
+        const p = inUsePreset();
+        const box = popupBox('용어집', `'${escAttr(p.name)}' 프롬프트 용어집이에요. 원문 → 번역 한 줄씩 적어 두면 늘 그렇게 번역해요.`);
+        box.insertAdjacentHTML('beforeend', `<div class="rs-group">${switchHtml('gon', '용어집 쓰기')}</div>${listHtml('preset', 'glossary', p.id)}`
+            + '<small class="rs-hint">번역하다 나온 이름은 \'모은 용어\'에 알아서 모여요. 겹치면 여기 적은 게 이겨요.</small>');
+        bindSwitch(box, 'gon', 'glossaryOn');
+        bindRows(box);
+        renderRows('preset', 'glossary', true, box);
+        await showPopup(box);
+        syncPanel();
+    }
+
+    async function openStyle() {
+        const p = inUsePreset();
+        const box = popupBox('문체', `'${escAttr(p.name)}' 프롬프트 문체예요. 다른 프롬프트는 '프롬프트'에서 고쳐요.`);
+        box.insertAdjacentHTML('beforeend', `<div class="rs-group">${switchHtml('son', '문체 메모 쓰기')}</div>${styleBox(p)}`);
+        bindSwitch(box, 'son', 'styleOn');
+        const flush = bindStyleBox(box, p);
+        await showPopup(box);
+        flush?.();
+        syncPanel();
+    }
+
+    async function openAutoTerms() {
+        const box = popupBox('모은 용어', '이 채팅에서 번역하다 알아서 모은 이름과 용어예요. 틀린 것만 고치면 돼요. 지운 건 다시 안 모아요.');
+        // collected only: no add button here (typed terms belong in 용어집)
+        box.insertAdjacentHTML('beforeend', '<div class="rs-list" data-scope="chat" data-kind="glossary"></div>');
+        bindRows(box);
+        renderRows('chat', 'glossary', true, box);
+        await showPopup(box);
+        syncPanel();
+    }
+
+    async function openVoices() {
+        const s = settings();
+        const box = popupBox('인물 말투', s.refOn
+            ? '알아서 채워져요. 틀린 것만 고치면 돼요. 관계는 그 글에 둘 다 나올 때만 보내요. 지운 인물은 다시 안 모아요.'
+            : '더보기에서 \'인물 말투 맞추기\'가 꺼져 있어서 지금은 안 보내요.');
+        box.insertAdjacentHTML('beforeend', `<div class="rs-list" data-scope="chat" data-kind="voice"></div>
+            <div class="rs-textbtns">
+                <button type="button" class="menu_button rs-add" data-scope="chat" data-kind="voice"><i class="fa-solid fa-plus"></i><span>추가</span></button>
+                <button type="button" id="${ID}_voice_make" class="menu_button" title="봇 카드·로어북을 다시 읽고 빠진 인물과 용어 채우기">카드 다시 읽기</button>
+            </div>`);
+        bindRows(box);
+        box.querySelector(`#${ID}_voice_make`).addEventListener('click', async (e) => {
+            if (!s.profile) {
+                toastr.warning('번역 모델(연결 프로필)을 먼저 골라 주세요.', NAME);
+                return;
+            }
+            e.currentTarget.disabled = true;
+            const got = await ensureVoice(lastBotMessage(), s, { force: true, quiet: false });
+            e.currentTarget.disabled = false;
+            if (got) {
+                renderRows('chat', 'voice', true, box);
+                toastr.success(`카드를 다시 읽었어요. 새 인물 ${got.voices}명, 새 용어 ${got.terms}개를 더했어요.`, NAME);
+            }
+        });
+        renderRows('chat', 'voice', true, box);
+        await showPopup(box, { wide: true });
+        syncPanel();
+    }
+
+    const OPENERS = { prompt: openPrompt, gloss: openGloss, style: openStyle, auto_terms: openAutoTerms, voices: openVoices };
 
     function bindPanel() {
         const s = settings();
+        const root = $id('settings');
+
+        // the on/off switch sits in the drawer header: keep its click from folding the drawer
+        const head = root.querySelector('.rs-head-sw');
+        head.addEventListener('click', (e) => e.stopPropagation());
         const en = $id('enabled');
         en.checked = !!s.enabled;
         en.addEventListener('change', () => setEnabled(en.checked));
-
-        const when = $id('when');
-        when.value = s.when;
-        when.addEventListener('change', () => { s.when = when.value; saveSettings(); });
 
         const target = $id('target');
         target.value = LANGS[s.target] ? s.target : 'ko';
         target.addEventListener('change', () => { s.target = target.value; saveSettings(); });
 
-        const view = $id('view');
-        view.value = String(s.view);
-        syncViewHint();
-        view.addEventListener('change', () => setView(view.value));
+        const auto = $id('auto');
+        auto.checked = s.when === 'auto';
+        auto.addEventListener('change', () => { s.when = auto.checked ? 'auto' : 'button'; saveSettings(); });
+
+        root.querySelectorAll('.rs-chip').forEach((b) => b.addEventListener('click', () => setView(Number(b.dataset.view))));
+        syncViewUI();
+
+        root.querySelectorAll('.rs-nav').forEach((b) => b.addEventListener('click', () => {
+            OPENERS[b.dataset.open]?.().catch((e) => console.error(`[${ID}] popup`, e));
+        }));
+
+        bindSwitch(root, 'aon', 'autoGlossary');
+        bindSwitch(root, 'ron', 'refOn');
+        bindSwitch(root, 'menu', 'menuOn', syncWand);
+        bindSwitch(root, 'mine', 'mineOn', syncWand);
 
         const max = $id('max');
         max.value = s.maxTokens;
@@ -1431,56 +1955,6 @@
             s.maxTokens = Number.isFinite(n) && n >= 256 ? n : DEFAULTS.maxTokens;
             max.value = s.maxTokens;
             saveSettings();
-        });
-
-        const gon = $id('gon');
-        gon.checked = !!s.glossaryOn;
-        gon.addEventListener('change', () => { s.glossaryOn = gon.checked; saveSettings(); });
-        const aon = $id('aon');
-        aon.checked = !!s.autoGlossary;
-        aon.addEventListener('change', () => { s.autoGlossary = aon.checked; saveSettings(); });
-        const rowTimers = new WeakMap();
-        const root2 = $id('settings');
-        root2.addEventListener('input', (e) => {
-            const list = e.target.closest('.rs-list');
-            if (!list) return;
-            clearTimeout(rowTimers.get(list));
-            rowTimers.set(list, setTimeout(() => saveRows(list).catch((er) => console.error(`[${ID}] save rows`, er)), 500));
-        });
-        root2.addEventListener('click', (e) => {
-            const x = e.target.closest('.rs-x');
-            if (x) {
-                const list = x.closest('.rs-list');
-                x.closest('.rs-pair').remove();
-                clearTimeout(rowTimers.get(list));
-                saveRows(list).catch((er) => console.error(`[${ID}] save rows`, er));
-                return;
-            }
-            const add = e.target.closest('.rs-add');
-            if (add && !add.disabled) {
-                const list = root2.querySelector(`.rs-list[data-scope="${add.dataset.scope}"][data-kind="${add.dataset.kind}"]`);
-                list.insertAdjacentHTML('beforeend', add.dataset.kind === 'voice' ? voiceRowHtml() : rowHtml(add.dataset.kind));
-                list.lastElementChild.querySelector('.rs-k').focus();
-            }
-        });
-        const son = $id('son');
-        son.checked = !!s.styleOn;
-        son.addEventListener('change', () => { s.styleOn = son.checked; saveSettings(); });
-
-        const ron = $id('ron');
-        ron.checked = !!s.refOn;
-        ron.addEventListener('change', () => { s.refOn = ron.checked; saveSettings(); refreshScopeUI(); });
-
-        const menuOn = $id('menu');
-        menuOn.checked = !!s.menuOn;
-        menuOn.addEventListener('change', () => { s.menuOn = menuOn.checked; saveSettings(); syncWand(); });
-        $id('voice_make').addEventListener('click', async () => {
-            if (!s.profile) {
-                toastr.warning('기본 탭에서 번역에 쓸 연결 프로필을 먼저 골라 주세요.', NAME);
-                return;
-            }
-            const got = await ensureVoice(lastBotMessage(), s, { force: true, quiet: false });
-            if (got) toastr.success(`카드를 다시 읽었어요. 새 인물 ${got.voices}명, 새 용어 ${got.terms}개를 더했어요.`, NAME);
         });
 
         const guide = $id('guide');
@@ -1503,63 +1977,15 @@
             preset.value = 'custom';
             saveSettings();
         });
+        guide.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.stopPropagation(); });
         $id('guide_reset').addEventListener('click', () => {
             s.guidePreset = 'full';
             saveSettings();
             showGuide();
         });
 
-        const root = $id('settings');
-        root.querySelectorAll('.rs-tab').forEach((b) => b.addEventListener('click', () => {
-            s.tab = b.dataset.tab;
-            saveSettings();
-            showTab(s.tab);
-            refreshScopeUI();
-        }));
         // Opening the drawer also re-reads the current bot and chat.
         root.querySelector('.inline-drawer-toggle')?.addEventListener('click', () => setTimeout(refreshScopeUI, 0));
-        showTab(TABS.some(([k]) => k === s.tab) ? s.tab : 'main');
-
-        const pauto = $id('pauto');
-        pauto.addEventListener('change', () => { s.presetAuto = pauto.checked; saveSettings(); syncPresetUI(); });
-        $id('pset').addEventListener('change', (e) => { s.presetId = e.target.value; saveSettings(); syncPresetUI(); });
-        $id('pset_lang').addEventListener('change', (e) => { savePreset({ lang: e.target.value }); syncPresetUI(); });
-        const pstyle = $id('pset_style');
-        let styleTimer = null;
-        pstyle.addEventListener('input', () => {
-            clearTimeout(styleTimer);
-            styleTimer = setTimeout(() => savePreset({ style: pstyle.value.trim() }), 500);
-        });
-        $id('pset_add').addEventListener('click', async () => {
-            const name = String(await askName('새 프리셋 이름', `프리셋 ${presets().length + 1}`) ?? '').trim();
-            if (!name) return;
-            const p = { id: `p${Date.now().toString(36)}`, name: name.slice(0, 30), lang: 'any', glossary: '', style: '' };
-            presets().push(p);
-            s.presetId = p.id;
-            saveSettings();
-            syncPresetUI();
-        });
-        $id('pset_ren').addEventListener('click', async () => {
-            const cur = shownPreset();
-            const name = String(await askName('프리셋 이름', cur.name) ?? '').trim();
-            if (!name) return;
-            savePreset({ name: name.slice(0, 30) });
-            syncPresetUI();
-        });
-        $id('pset_del').addEventListener('click', async () => {
-            const list = presets();
-            if (list.length < 2) return;
-            const cur = shownPreset();
-            const c = ctx();
-            const ok = c.Popup?.show?.confirm
-                ? await c.Popup.show.confirm(`'${cur.name}' 프리셋을 지울까요?`, '용어집과 문체도 같이 지워져요.')
-                : window.confirm(`'${cur.name}' 프리셋을 지울까요?`);
-            if (!ok) return;
-            s.presets = list.filter((p) => p !== cur);
-            s.presetId = s.presets[0].id;
-            saveSettings();
-            syncPresetUI();
-        });
 
         $id('redraw').addEventListener('click', () => rebuildAll());
         $id('clear').addEventListener('click', () => clearChat());
@@ -1622,6 +2048,8 @@
         applyBodyClasses();
         installButtons();
         document.getElementById('chat')?.addEventListener('click', onChatClick, true);
+        document.getElementById('chat')?.addEventListener('keydown', onChatKey, true);
+        registerSlash();
 
         const et = c.eventTypes;
         c.eventSource.on(et.MESSAGE_RECEIVED, onReceived);
