@@ -8,6 +8,13 @@
     const ID = 'rosetta';
     const NAME = '🔮 로제타';
 
+    // Folder URL of this script, taken from the stack while the module runs, so the version can be read
+    // from manifest.json whatever folder name the extension was installed under.
+    const BASE_URL = (() => {
+        const m = String(new Error().stack ?? '').match(/(https?:\/\/[^\s)]+?\/)index\.js/);
+        return m ? m[1] : '';
+    })();
+
     const DEFAULTS = {
         enabled: true,
         when: 'auto',          // 'auto' | 'button'
@@ -950,6 +957,8 @@
         busy.clear();
         installButtons();
         refreshScopeUI();
+        // ST can finish setting the current character a moment after this event; look again.
+        setTimeout(refreshScopeUI, 400);
     }
 
     async function rebuildAll() {
@@ -1175,7 +1184,7 @@
         <div id="${ID}_settings" class="extension_settings rs-panel">
             <div class="inline-drawer">
                 <div class="inline-drawer-toggle inline-drawer-header">
-                    <b class="rs-title">${NAME}<span id="${ID}_badge" class="rs-badge"></span></b>
+                    <b class="rs-title">${NAME}<small id="${ID}_version" class="rs-version"></small><span id="${ID}_badge" class="rs-badge"></span></b>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                 </div>
                 <div class="inline-drawer-content rs-body">
@@ -1270,15 +1279,19 @@
     const scopeTimers = {};
     function refreshScopeUI() {
         const charOk = canUseChar();
+        // Each part on its own, so one bad value can't leave the 이 봇 note stale.
+        const safe = (fn) => { try { fn(); } catch (e) { console.error(`[${ID}] panel refresh`, e); } };
         for (const where of SCOPES) {
-            const ta = $id(`s_${where}`);
-            if (ta) {
-                ta.value = String(readScope(where).style ?? '');
-                ta.disabled = where === 'char' && !charOk;
-            }
-            renderRows(where, 'glossary');
+            safe(() => {
+                const ta = $id(`s_${where}`);
+                if (ta) {
+                    ta.value = String(readScope(where).style ?? '');
+                    ta.disabled = where === 'char' && !charOk;
+                }
+            });
+            safe(() => renderRows(where, 'glossary'));
         }
-        renderRows('chat', 'voice');
+        safe(() => renderRows('chat', 'voice'));
         const vn = $id('voice_note');
         if (vn) {
             vn.textContent = settings().refOn
@@ -1290,7 +1303,9 @@
             const c = ctx();
             note.textContent = charOk
                 ? `'${c.characters[c.characterId]?.name ?? ''}' 캐릭터 카드에 저장돼요. ${SCOPE_HINT.char}`
-                : '단체 채팅이거나 캐릭터가 없어서 봇 설정을 쓸 수 없어요. 이 채팅 탭을 써 주세요.';
+                : ctx().groupId
+                    ? '단체 채팅에서는 봇 설정을 쓸 수 없어요. 이 채팅 탭을 써 주세요.'
+                    : '지금 열린 캐릭터 채팅이 없어요. 캐릭터와 채팅을 열면 여기에 저장할 수 있어요.';
         }
     }
 
@@ -1409,7 +1424,10 @@
             s.tab = b.dataset.tab;
             saveSettings();
             showTab(s.tab);
+            refreshScopeUI();
         }));
+        // Opening the drawer also re-reads the current bot and chat.
+        root.querySelector('.inline-drawer-toggle')?.addEventListener('click', () => setTimeout(refreshScopeUI, 0));
         showTab(TABS.some(([k]) => k === s.tab) ? s.tab : 'global');
 
         root.querySelectorAll('textarea[data-scope]').forEach((ta) => {
@@ -1446,6 +1464,21 @@
         refreshScopeUI();
     }
 
+    async function showVersion() {
+        const el = document.getElementById(`${ID}_version`);
+        // Fallback: ST gives the module script an id built from its folder name.
+        const src = document.querySelector(`script[id*="${ID}"][src$="index.js"]`)?.src ?? '';
+        const base = BASE_URL || src.replace(/index\.js$/, '');
+        if (!el || !base) return;
+        try {
+            const res = await fetch(`${base}manifest.json`, { cache: 'no-cache' });
+            const v = res.ok ? (await res.json())?.version : '';
+            if (v) el.textContent = `v${v}`;
+        } catch (e) {
+            console.warn(`[${ID}] version not read`, e);
+        }
+    }
+
     // ---------- start ----------
     function init() {
         const c = ctx();
@@ -1454,6 +1487,7 @@
         if (host && !document.getElementById(`${ID}_settings`)) {
             host.insertAdjacentHTML('beforeend', panelHtml());
             bindPanel();
+            showVersion();
         }
         if (!installWand()) setTimeout(installWand, 2000);
         applyBodyClasses();
