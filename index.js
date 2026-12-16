@@ -1,4 +1,4 @@
-// 🔮 로제타 — translates AI replies line by line, keeps the original text untouched.
+// 📜 로제타 — translates AI replies line by line, keeps the original text untouched.
 // The chat message (mes) is never changed; only message.extra.display_text is set,
 // so the main AI keeps reading the original language.
 (() => {
@@ -6,7 +6,7 @@
 
     // Rename here only: settings key, card/chat storage key and DOM ids all come from ID.
     const ID = 'rosetta';
-    const NAME = '🔮 로제타';
+    const NAME = '📜 로제타';
 
     // Folder URL of this script, taken from the stack while the module runs, so the version can be read
     // from manifest.json whatever folder name the extension was installed under.
@@ -31,7 +31,7 @@
         guide: '',             // custom translation guidance (guidePreset 'custom')
         tab: 'main',           // last open settings tab
         refOn: true,
-        menuOn: true,          // show 🔮 로제타 entries in the input bar's wand menu           // make one short voice summary per chat from the bot card + lorebook
+        menuOn: true,          // show 📜 로제타 entries in the input bar's wand menu           // make one short voice summary per chat from the bot card + lorebook
     };
 
     const LANGS = {
@@ -809,7 +809,7 @@
         const msg = c.chat?.[id];
         if (!canTranslate(msg)) return;
         if (!s.profile) {
-            if (!quiet) toastr.warning('확장 설정의 🔮 로제타 칸에서 번역에 쓸 연결 프로필을 먼저 골라 주세요.', NAME);
+            if (!quiet) toastr.warning('확장 설정의 📜 로제타 칸에서 번역에 쓸 연결 프로필을 먼저 골라 주세요.', NAME);
             return;
         }
         if (busy.has(id)) return;
@@ -882,10 +882,10 @@
 
     // ---------- message buttons ----------
     function buttonHtml() {
-        return '<div class="mes_button rs-btn" title="번역하기"><span class="rs-orb">🔮</span></div>';
+        return '<div class="mes_button rs-btn" title="번역하기"><i class="rs-orb fa-solid fa-scroll"></i></div>';
     }
     function redoHtml() {
-        return '<div class="mes_button rs-redo fa-solid fa-rotate" title="🔮 처음부터 다시 번역"></div>';
+        return '<div class="mes_button rs-redo fa-solid fa-rotate" title="📜 처음부터 다시 번역"></div>';
     }
 
     function addButtonsTo(root) {
@@ -1011,7 +1011,7 @@
     // ---------- wand menu (input bar) ----------
     function wandHtml() {
         return `<div id="${ID}_wand_container" class="extension_container">`
-            + `<div id="${ID}_wand_toggle" class="list-group-item flex-container flexGap5" title="번역 켜고 끄기"><div class="extensionsMenuExtensionButton rs-wand-orb">🔮</div><span></span></div>`
+            + `<div id="${ID}_wand_toggle" class="list-group-item flex-container flexGap5" title="번역 켜고 끄기"><div class="extensionsMenuExtensionButton rs-wand-orb fa-solid fa-scroll"></div><span></span></div>`
             + `<div id="${ID}_wand_view" class="list-group-item flex-container flexGap5" title="누를 때마다 다음 보기 방식으로 바뀌어요"><div class="extensionsMenuExtensionButton fa-solid fa-eye"></div><span></span></div>`
             + '</div>';
     }
@@ -1215,7 +1215,7 @@
                             <label class="rs-lab" for="${ID}_when">언제 번역</label>
                             <select id="${ID}_when" class="text_pole">
                                 <option value="auto">AI 답이 오면 바로</option>
-                                <option value="button">🔮 버튼 누를 때만</option>
+                                <option value="button">📜 버튼 누를 때만</option>
                             </select>
                         </div>
                     </div>

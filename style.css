@@ -57,7 +57,7 @@ body.rs-off .rs-btn,
 body.rs-off .rs-redo {
     display: none !important;
 }
-/* 🔮 message button: grey until translated, full color once translated */
+/* 📜 message button: plain until translated, accent color once translated */
 .mes_button.rs-btn {
     display: inline-flex;
     align-items: center;
@@ -68,27 +68,25 @@ body.rs-off .rs-redo {
     display: inline-block;
     font-size: 0.95em;
     line-height: 1;
-    filter: grayscale(1);
-    transition: filter var(--animation-duration-2x, 0.25s);
+    transition: color var(--animation-duration-2x, 0.25s);
 }
 .mes_button.rs-btn.rs-done {
     opacity: 1;
 }
 .rs-btn.rs-done .rs-orb {
-    filter: none;
+    color: var(--SmartThemeQuoteColor, currentColor);
 }
 .mes.rs-flip .mes_button.rs-btn.rs-done {
     opacity: 0.6;
 }
 .mes.rs-flip .rs-btn.rs-done .rs-orb {
-    filter: grayscale(1);
+    color: inherit;
 }
 .rs-btn.rs-busy {
     opacity: 1;
     cursor: progress;
 }
 .rs-btn.rs-busy .rs-orb {
-    filter: none;
     animation: rs-orb-pulse 1.1s ease-in-out infinite;
 }
 @keyframes rs-orb-pulse {
@@ -102,8 +100,7 @@ body.rs-off .rs-redo {
     line-height: 1;
 }
 .rs-wand-off .rs-wand-orb {
-    filter: grayscale(1);
-    opacity: 0.6;
+    opacity: 0.45;
 }
 
 /* ---------- settings panel (follows the user's theme colors) ---------- */
