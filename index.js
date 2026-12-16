@@ -118,8 +118,11 @@
         const out = [];
         let fence = null;      // ``` or ~~~ while inside a code block
         let rawBlock = null;   // tag name while inside <style>…</style> etc.
+        let inStatus = false;  // inside <status>…</status>: translate, but show plain text (status-bar extensions read it)
         for (const raw of String(mes ?? '').split('\n')) {
             const t = raw.trim();
+            if (/<(?:status|status_block)(?=[\s>])/i.test(t) && !/<\/(?:status|status_block)>/i.test(t)) inStatus = true;
+            else if (/<\/(?:status|status_block)>/i.test(t)) inStatus = false;
             const fenceMark = t.match(/^(```|~~~)/);
             if (fence) {
                 if (fenceMark && t.startsWith(fence)) fence = null;
@@ -152,7 +155,7 @@
                 out.push({ raw, kind: 'keep' });
                 continue;
             }
-            out.push({ raw, kind: 'tr', prefix, body, key: hash(`${target}\u0001${body}`) });
+            out.push({ raw, kind: 'tr', prefix, body, key: hash(`${target}\u0001${body}`), plain: inStatus });
         }
         return out;
     }
@@ -207,6 +210,7 @@
             const tr = cache[l.key];
             if (typeof tr !== 'string' || !tr.trim() || tr.trim() === l.body.trim()) return l.raw;
             any = true;
+            if (l.plain) return `${l.prefix}${safeSeg(tr)}`;
             let shown = tr;
             let cls = 'rs-l';
             const v = Number(view);
