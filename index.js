@@ -25,11 +25,11 @@
         glossaryOn: true,
         autoGlossary: true,    // collect names and terms automatically into this chat's glossary
         styleOn: true,
-        glossary: '',          // global glossary (all bots)
-        style: '',             // global style notes (all bots)
+        presetAuto: true,      // pick the preset by the source text's language
+        presetId: '',          // preset shown in the panel (and used when presetAuto is off)
         guidePreset: 'full',   // 'full' | 'short' | 'custom'
         guide: '',             // custom translation guidance (guidePreset 'custom')
-        tab: 'global',         // last open settings tab
+        tab: 'main',           // last open settings tab
         refOn: true,
         menuOn: true,          // show 🔮 로제타 entries in the input bar's wand menu           // make one short voice summary per chat from the bot card + lorebook
     };
@@ -227,45 +227,67 @@
 
     const isTranslated = (msg) => typeof msg?.extra?.display_text === 'string' && msg.extra.display_text.includes('class="rs-l');
 
-    // ---------- glossary & style (global / per bot / per chat) ----------
-    const SCOPES = ['global', 'char', 'chat'];
+    // ---------- presets: glossary + style, picked by the source language ----------
+    // Older versions kept a glossary and style per bot and per chat. Those typed values are no longer used;
+    // the old global glossary and style become the first preset. Collected terms and voices stay per chat.
+    const PRESET_LANGS = [
+        ['any', '모든 언어'],
+        ['en', '영어 (라틴 문자)'],
+        ['ja', '일본어'],
+        ['zh', '중국어'],
+        ['ko', '한국어'],
+        ['ru', '러시아어'],
+    ];
+    const langLabel = (k) => PRESET_LANGS.find(([v]) => v === k)?.[1] ?? '모든 언어';
 
     function canUseChar() {
         const c = ctx();
         return !c.groupId && c.characterId !== undefined && c.characterId !== null && !!c.characters?.[c.characterId];
     }
 
-    function readScope(where) {
-        const c = ctx();
-        if (where === 'global') {
-            const s = settings();
-            return { glossary: s.glossary, style: s.style };
+    function presets() {
+        const s = settings();
+        if (!Array.isArray(s.presets) || !s.presets.length) {
+            s.presets = [{ id: 'p1', name: '범용', lang: 'any', glossary: String(s.glossary ?? ''), style: String(s.style ?? '') }];
+            s.presetId = 'p1';
+            saveSettings();
         }
-        if (where === 'char') {
-            if (!canUseChar()) return {};
-            return c.characters[c.characterId]?.data?.extensions?.[ID] ?? {};
-        }
-        return c.chatMetadata?.[ID] ?? {};
+        return s.presets;
     }
 
-    async function writeScope(where, patch) {
-        const c = ctx();
-        if (where === 'global') {
-            Object.assign(settings(), patch);
-            saveSettings();
-            syncCommonCount();
-            return true;
-        }
-        if (where === 'char') {
-            if (!canUseChar()) return false;
-            const next = { ...readScope('char'), ...patch };
-            await c.writeExtensionField(c.characterId, ID, next);
-            return true;
-        }
-        if (!c.chatMetadata) return false;
-        c.chatMetadata[ID] = { ...(c.chatMetadata[ID] ?? {}), ...patch };
-        c.saveMetadataDebounced();
-        return true;
+    function shownPreset() {
+        const list = presets();
+        return list.find((p) => p.id === settings().presetId) ?? list[0];
+    }
+
+    // Rough script count; good enough to tell Chinese, Japanese, Korean, Cyrillic and Latin text apart.
+    function detectLang(text) {
+        const t = String(text ?? '').replace(/<[^>]*>/g, ' ');
+        const n = (re) => (t.match(re) ?? []).length;
+        const kana = n(/[\u3040-\u30ff]/g);
+        const han = n(/[\u3400-\u9fff]/g);
+        const hangul = n(/[\uac00-\ud7af]/g);
+        const cyr = n(/[\u0400-\u04ff]/g);
+        const lat = n(/[A-Za-z\u00c0-\u024f]/g);
+        if (kana >= 3 || (kana && kana * 4 >= han)) return 'ja';
+        const top = Math.max(han, hangul, cyr, lat);
+        if (!top) return 'any';
+        if (top === hangul) return 'ko';
+        if (top === han) return 'zh';
+        if (top === cyr) return 'ru';
+        return 'en';
+    }
+
+    function presetFor(text) {
+        if (!settings().presetAuto) return shownPreset();
+        const list = presets();
+        const lang = detectLang(text);
+        return list.find((p) => p.lang === lang) ?? list.find((p) => p.lang === 'any') ?? list[0];
+    }
+
+    function savePreset(patch) {
+        Object.assign(shownPreset(), patch);
+        saveSettings();
     }
 
     function parseGlossary(text) {
@@ -277,18 +299,16 @@
         return map;
     }
 
-    function currentGlossary() {
-        const s = settings();
-        if (!s.glossaryOn) return new Map();
-        // auto < global < bot < chat: typed entries beat collected ones, the narrower scope wins
+    function currentGlossary(text = '') {
+        if (!settings().glossaryOn) return new Map();
+        // typed entries of the preset beat ones collected in this chat
         const auto = parseGlossary(ctx().chatMetadata?.[ID]?.autoGlossary);
-        return new Map([...auto, ...SCOPES.flatMap((w) => [...parseGlossary(readScope(w).glossary)])]);
+        return new Map([...auto, ...parseGlossary(presetFor(text).glossary)]);
     }
 
-    function currentStyle() {
-        const s = settings();
-        if (!s.styleOn) return [];
-        return SCOPES.map((w) => String(readScope(w).style ?? '').trim()).filter(Boolean);
+    function currentStyle(text = '') {
+        if (!settings().styleOn) return [];
+        return [String(presetFor(text).style ?? '').trim()].filter(Boolean);
     }
 
     // ---------- story reference (bot card + lorebook) ----------
@@ -389,7 +409,7 @@
     // Every glossary entry, even when 용어집 쓰기 is off (used to avoid collecting duplicates).
     function currentGlossaryAll() {
         const auto = parseGlossary(chatMeta().autoGlossary);
-        return new Map([...auto, ...SCOPES.flatMap((w) => [...parseGlossary(readScope(w).glossary)])]);
+        return new Map([...auto, ...presets().flatMap((p) => [...parseGlossary(p.glossary)])]);
     }
 
     // Adds terms that are new, really appear in the source text and were not deleted by the reader.
@@ -688,7 +708,7 @@
         if (!service) throw new Error('이 실리태번 버전에는 연결 프로필 기능이 없어요.');
         const langName = LANGS[s.target]?.en ?? 'Korean';
         const joined = bodies.join('\n');
-        const system = buildSystemPrompt(langName, pickGlossary(currentGlossary(), joined), currentStyle(), ref);
+        const system = buildSystemPrompt(langName, pickGlossary(currentGlossary(joined), joined), currentStyle(joined), ref);
         const user = bodies.map((b, i) => `<s id="${i + 1}">${b}</s>`).join('\n');
         const messages = [
             { role: 'system', content: system },
@@ -1062,12 +1082,7 @@
         syncWand();
     }
 
-    const TABS = [['global', '전역'], ['char', '이 봇'], ['chat', '이 채팅']];
-    const SCOPE_HINT = {
-        global: '모든 봇과 채팅에 써요. 봇·채팅 탭에 같은 말이 있으면 그쪽이 우선해요.',
-        char: '전역보다 우선해요.',
-        chat: '지금 채팅에만 써요. 가장 우선해요.',
-    };
+    const TABS = [['main', '기본'], ['preset', '프리셋'], ['chat', '이 채팅']];
 
     const escAttr = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
@@ -1089,29 +1104,16 @@
             + '<button type="button" class="rs-x" title="지우기"><i class="fa-solid fa-xmark"></i></button></div>';
     }
 
-    function listHtml(where, kind) {
+    function listHtml(where, kind, add = true) {
         return `<div class="rs-list" data-scope="${where}" data-kind="${kind}"></div>`
-            + `<button type="button" class="menu_button rs-add" data-scope="${where}" data-kind="${kind}"><i class="fa-solid fa-plus"></i><span>추가</span></button>`;
-    }
-
-    function scopeBoxes(where, middle = '') {
-        const gHint = where === 'chat' ? '원문 → 번역 한 줄씩. "자동" 표시는 번역하다 모은 거예요' : '원문 → 번역 한 줄씩';
-        return `
-                    <div class="rs-field">
-                        <label>용어집 <small>${gHint}</small></label>
-                        ${listHtml(where, 'glossary')}
-                    </div>${middle}
-                    <div class="rs-field">
-                        <label for="${ID}_s_${where}">문체 지시 <small>번역 말투를 짧게</small></label>
-                        <textarea id="${ID}_s_${where}" class="text_pole" data-scope="${where}" data-field="style" rows="2" placeholder="예) 대사는 구어체 반말로, 서술은 웹소설처럼 담담하게"></textarea>
-                    </div>`;
+            + (add ? `<button type="button" class="menu_button rs-add" data-scope="${where}" data-kind="${kind}"><i class="fa-solid fa-plus"></i><span>추가</span></button>` : '');
     }
 
     // Character voices work by themselves; the rows sit folded away for fixing only.
     function voiceBox() {
         return `
                     <details class="rs-more rs-voices">
-                        <summary>인물 말투 (자동) <span id="${ID}_voice_count" class="rs-count"></span></summary>
+                        <summary>인물 말투 <span id="${ID}_voice_count" class="rs-count"></span></summary>
                         <small id="${ID}_voice_note" class="rs-hint"></small>
                         <div class="rs-list" data-scope="chat" data-kind="voice"></div>
                         <div class="rs-row">
@@ -1122,24 +1124,27 @@
     }
 
     // Draws the rows of one list from storage (skipped while the reader is typing in it).
-    function renderRows(where, kind) {
+    function renderRows(where, kind, force = false) {
         const list = document.querySelector(`#${ID}_settings .rs-list[data-scope="${where}"][data-kind="${kind}"]`);
-        if (!list || list.contains(document.activeElement)) return;
+        if (!list || (!force && list.contains(document.activeElement))) return;
         let html = '';
         if (kind === 'voice') {
             const voices = getVoices();
             html = voices.map((v) => voiceRowHtml(v.name, v.level, v.note)).join('');
             const count = document.getElementById(`${ID}_voice_count`);
             if (count) count.textContent = voices.length ? `${voices.length}명` : '';
+        } else if (where === 'preset') {
+            const map = parseGlossary(shownPreset().glossary);
+            html = [...map].map(([k, v]) => rowHtml('glossary', k, v)).join('');
+            const count = $id('pset_count');
+            if (count) count.textContent = map.size ? `${map.size}개` : '';
         } else {
-            html = [...parseGlossary(readScope(where).glossary)].map(([k, v]) => rowHtml('glossary', k, v)).join('');
-            if (where === 'chat') html += [...parseGlossary(chatMeta().autoGlossary)].map(([k, v]) => rowHtml('glossary', k, v, true)).join('');
+            const map = parseGlossary(chatMeta().autoGlossary);
+            html = [...map].map(([k, v]) => rowHtml('glossary', k, v)).join('');
+            const count = $id('auto_count');
+            if (count) count.textContent = map.size ? `${map.size}개` : '';
         }
         list.innerHTML = html;
-        const off = where === 'char' && !canUseChar();
-        list.querySelectorAll('input, button').forEach((el) => { el.disabled = off; });
-        const add = document.querySelector(`#${ID}_settings .rs-add[data-scope="${where}"][data-kind="${kind}"]`);
-        if (add) add.disabled = off;
     }
 
     function readRows(list) {
@@ -1164,17 +1169,22 @@
             return;
         }
         const line = (r) => `${r.k} = ${r.v}`;
-        await writeScope(scope, { glossary: rows.filter((r) => !r.auto && r.v).map(line).join('\n') });
-        if (scope === 'chat') {
-            const before = [...parseGlossary(chatMeta().autoGlossary).keys()];
-            const auto = rows.filter((r) => r.auto && r.v);
-            const now = new Set(auto.map((r) => r.k.toLowerCase()));
-            const gone = before.filter((k) => !now.has(k.toLowerCase()));
-            setChatMeta({
-                autoGlossary: auto.map(line).join('\n'),
-                autoSkip: [...new Set([...(chatMeta().autoSkip ?? []), ...gone])].slice(-500),
-            });
+        if (scope === 'preset') {
+            savePreset({ glossary: rows.filter((r) => r.v).map(line).join('\n') });
+            const count = $id('pset_count');
+            if (count) count.textContent = rows.filter((r) => r.v).length ? `${rows.filter((r) => r.v).length}개` : '';
+            return;
         }
+        const before = [...parseGlossary(chatMeta().autoGlossary).keys()];
+        const auto = rows.filter((r) => r.v);
+        const now = new Set(auto.map((r) => r.k.toLowerCase()));
+        const gone = before.filter((k) => !now.has(k.toLowerCase()));
+        setChatMeta({
+            autoGlossary: auto.map(line).join('\n'),
+            autoSkip: [...new Set([...(chatMeta().autoSkip ?? []), ...gone])].slice(-500),
+        });
+        const count = $id('auto_count');
+        if (count) count.textContent = auto.length ? `${auto.length}개` : '';
     }
 
     // One switch row: label on the left (with an optional short line under it), switch on the right.
@@ -1196,17 +1206,23 @@
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                 </div>
                 <div class="inline-drawer-content rs-body">
-                    <div class="rs-top">
-                        <label class="rs-switch rs-main" for="${ID}_enabled"><input id="${ID}_enabled" type="checkbox" class="rs-sw"><span>켜기</span></label>
-                        <select id="${ID}_when" class="text_pole" title="언제 번역할까요?">
-                            <option value="auto">AI 답이 오면 자동 번역</option>
-                            <option value="button">번역 버튼 누를 때만</option>
-                        </select>
+                    <div class="rs-group rs-topgroup">
+                        <label class="rs-line rs-switch rs-main" for="${ID}_enabled">
+                            <span class="rs-lab">로제타 켜기</span>
+                            <input id="${ID}_enabled" type="checkbox" class="rs-sw">
+                        </label>
+                        <div class="rs-line">
+                            <label class="rs-lab" for="${ID}_when">언제 번역</label>
+                            <select id="${ID}_when" class="text_pole">
+                                <option value="auto">AI 답이 오면 바로</option>
+                                <option value="button">🔮 버튼 누를 때만</option>
+                            </select>
+                        </div>
                     </div>
 
                     <div class="rs-tabs" role="tablist">${tabs}</div>
 
-                    <div class="rs-pane" data-pane="global">
+                    <div class="rs-pane" data-pane="main">
                         <div class="rs-sec">
                             <div class="rs-sec-h">번역</div>
                             <div class="rs-group">
@@ -1216,15 +1232,19 @@
                                 </div>
                                 <div class="rs-line">
                                     <label class="rs-lab" for="${ID}_view">보기 방식</label>
-                                    <select id="${ID}_view" class="text_pole">${viewOpts}</select>
+                                    <div class="rs-ctl">
+                                        <select id="${ID}_view" class="text_pole">${viewOpts}</select>
+                                        <small id="${ID}_view_hint" class="rs-hint"></small>
+                                    </div>
                                 </div>
                                 <div class="rs-line">
                                     <label class="rs-lab" for="${ID}_profile" title="맨 위 🔌 화면에서 만든 연결 프로필 중에 골라요">번역 모델</label>
-                                    <select id="${ID}_profile" class="text_pole"></select>
+                                    <div class="rs-ctl">
+                                        <select id="${ID}_profile" class="text_pole"></select>
+                                        <small id="${ID}_profile_note" class="rs-hint rs-warn"></small>
+                                    </div>
                                 </div>
                             </div>
-                            <small id="${ID}_view_hint" class="rs-hint"></small>
-                            <small id="${ID}_profile_note" class="rs-hint rs-warn"></small>
                         </div>
 
                         <div class="rs-sec">
@@ -1243,12 +1263,6 @@
                                 ${switchHtml('menu', '마법봉 메뉴에 보이기', '입력창 왼쪽 메뉴에서 켜고 끄기')}
                             </div>
                         </div>
-
-                        <details class="rs-more rs-common">
-                            <summary>모든 채팅 공통 용어집·문체 <span id="${ID}_common_count" class="rs-count"></span></summary>
-                            <small class="rs-hint">${SCOPE_HINT.global}</small>
-                            ${scopeBoxes('global')}
-                        </details>
 
                         <details class="rs-more">
                             <summary>고급 설정</summary>
@@ -1274,14 +1288,46 @@
                         </details>
                     </div>
 
-                    <div class="rs-pane" data-pane="char">
-                        <small id="${ID}_char_note" class="rs-hint"></small>
-                        ${scopeBoxes('char')}
+                    <div class="rs-pane" data-pane="preset">
+                        <div class="rs-group">
+                            ${switchHtml('pauto', '원문 언어로 자동 고르기', '맞는 언어가 없으면 모든 언어용을 써요')}
+                        </div>
+                        <div class="rs-sec">
+                            <div class="rs-sec-h">프리셋</div>
+                            <div class="rs-group">
+                                <div class="rs-line rs-line-full">
+                                    <div class="rs-row">
+                                        <select id="${ID}_pset" class="text_pole" title="고칠 프리셋"></select>
+                                        <div id="${ID}_pset_add" class="menu_button menu_button_icon" title="새 프리셋"><i class="fa-solid fa-plus"></i></div>
+                                        <div id="${ID}_pset_ren" class="menu_button menu_button_icon" title="이름 바꾸기"><i class="fa-solid fa-pen"></i></div>
+                                        <div id="${ID}_pset_del" class="menu_button menu_button_icon" title="지우기"><i class="fa-solid fa-trash-can"></i></div>
+                                    </div>
+                                </div>
+                                <div class="rs-line">
+                                    <label class="rs-lab" for="${ID}_pset_lang">원문 언어</label>
+                                    <select id="${ID}_pset_lang" class="text_pole">${PRESET_LANGS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>
+                                </div>
+                                <div class="rs-line">
+                                    <label class="rs-lab" for="${ID}_pset_style">문체</label>
+                                    <input id="${ID}_pset_style" class="text_pole" placeholder="예) 대사는 반말, 서술은 담담하게">
+                                </div>
+                            </div>
+                            <small id="${ID}_pset_now" class="rs-hint"></small>
+                        </div>
+                        <details class="rs-more">
+                            <summary>용어집 <span id="${ID}_pset_count" class="rs-count"></span></summary>
+                            <small class="rs-hint">원문 → 번역 한 줄씩. 번역하다 나온 이름은 '이 채팅'에 알아서 모여요.</small>
+                            ${listHtml('preset', 'glossary')}
+                        </details>
                     </div>
 
                     <div class="rs-pane" data-pane="chat">
-                        <small class="rs-hint">${SCOPE_HINT.chat}</small>
-                        ${scopeBoxes('chat', voiceBox())}
+                        <small class="rs-hint">번역하면서 알아서 모은 거예요. 틀린 것만 고치면 돼요.</small>
+                        <details class="rs-more">
+                            <summary>모은 용어 <span id="${ID}_auto_count" class="rs-count"></span></summary>
+                            ${listHtml('chat', 'glossary', false)}
+                        </details>
+                        ${voiceBox()}
                         <div class="rs-actions">
                             <div id="${ID}_redraw" class="menu_button menu_button_icon"><i class="fa-solid fa-wand-magic-sparkles"></i><span>보기 다시 적용</span></div>
                             <div id="${ID}_clear" class="menu_button menu_button_icon"><i class="fa-solid fa-eraser"></i><span>번역 지우기</span></div>
@@ -1303,47 +1349,54 @@
         root.querySelectorAll('.rs-pane').forEach((p) => p.classList.toggle('rs-shown', p.dataset.pane === tab));
     }
 
-    const scopeTimers = {};
     function refreshScopeUI() {
-        const charOk = canUseChar();
-        // Each part on its own, so one bad value can't leave the 이 봇 note stale.
+        // Each part on its own, so one bad value can't leave the rest stale.
         const safe = (fn) => { try { fn(); } catch (e) { console.error(`[${ID}] panel refresh`, e); } };
-        for (const where of SCOPES) {
-            safe(() => {
-                const ta = $id(`s_${where}`);
-                if (ta) {
-                    ta.value = String(readScope(where).style ?? '');
-                    ta.disabled = where === 'char' && !charOk;
-                }
-            });
-            safe(() => renderRows(where, 'glossary'));
-        }
+        safe(syncPresetUI);
+        safe(() => renderRows('chat', 'glossary'));
         safe(() => renderRows('chat', 'voice'));
-        safe(syncCommonCount);
         const vn = $id('voice_note');
         if (vn) {
             vn.textContent = settings().refOn
                 ? '알아서 채워져요. 틀린 것만 고치면 돼요. 지운 인물은 다시 안 모아요.'
-                : '전역 탭에서 인물 말투가 꺼져 있어서 지금은 안 보내요.';
-        }
-        const note = $id('char_note');
-        if (note) {
-            const c = ctx();
-            note.textContent = charOk
-                ? `'${c.characters[c.characterId]?.name ?? ''}' 카드에 저장돼요. ${SCOPE_HINT.char}`
-                : ctx().groupId
-                    ? '단체 채팅에서는 봇 설정을 쓸 수 없어요. 이 채팅 탭을 써 주세요.'
-                    : '지금 열린 캐릭터 채팅이 없어요. 캐릭터와 채팅을 열면 여기에 저장할 수 있어요.';
+                : '기본 탭에서 인물 말투가 꺼져 있어서 지금은 안 보내요.';
         }
     }
 
-    // "용어 3개 · 문체 있음" on the folded 공통 section, so it is clear what is inside without opening it.
-    function syncCommonCount() {
-        const cc = $id('common_count');
-        if (!cc) return;
-        const g = readScope('global');
-        const n = parseGlossary(g.glossary).size;
-        cc.textContent = [n ? `용어 ${n}개` : '', String(g.style ?? '').trim() ? '문체 있음' : ''].filter(Boolean).join(' · ');
+    // The preset picker, its fields and the "지금 채팅은 …" line.
+    function syncPresetUI() {
+        const s = settings();
+        const pick = $id('pset');
+        if (!pick) return;
+        const list = presets();
+        const cur = shownPreset();
+        pick.innerHTML = list.map((p) => `<option value="${escAttr(p.id)}">${escAttr(p.name)} · ${langLabel(p.lang)}</option>`).join('');
+        pick.value = cur.id;
+        $id('pset_lang').value = PRESET_LANGS.some(([v]) => v === cur.lang) ? cur.lang : 'any';
+        const style = $id('pset_style');
+        if (document.activeElement !== style) style.value = String(cur.style ?? '');
+        $id('pset_del').classList.toggle('disabled', list.length < 2);
+        $id('pauto').checked = !!s.presetAuto;
+        // a different preset may be shown now, so redraw even while a row has focus
+        renderRows('preset', 'glossary', pick.dataset.shown !== cur.id);
+        pick.dataset.shown = cur.id;
+        const now = $id('pset_now');
+        if (now) {
+            const msg = lastBotMessage();
+            if (!s.presetAuto) now.textContent = `'${cur.name}' 프리셋만 써요.`;
+            else if (msg?.mes) {
+                const lang = detectLang(msg.mes);
+                now.textContent = `지금 채팅은 ${langLabel(lang)} 글이라 '${presetFor(msg.mes).name}' 프리셋을 써요.`;
+            } else now.textContent = '';
+        }
+    }
+
+    async function askName(title, value) {
+        const c = ctx();
+        try {
+            if (c.Popup?.show?.input) return await c.Popup.show.input(title, '', value);
+        } catch (e) { console.warn(`[${ID}] name popup`, e); }
+        return window.prompt(title, value);
     }
 
     function syncViewHint() {
@@ -1423,7 +1476,7 @@
         menuOn.addEventListener('change', () => { s.menuOn = menuOn.checked; saveSettings(); syncWand(); });
         $id('voice_make').addEventListener('click', async () => {
             if (!s.profile) {
-                toastr.warning('전역 탭에서 번역에 쓸 연결 프로필을 먼저 골라 주세요.', NAME);
+                toastr.warning('기본 탭에서 번역에 쓸 연결 프로필을 먼저 골라 주세요.', NAME);
                 return;
             }
             const got = await ensureVoice(lastBotMessage(), s, { force: true, quiet: false });
@@ -1465,18 +1518,47 @@
         }));
         // Opening the drawer also re-reads the current bot and chat.
         root.querySelector('.inline-drawer-toggle')?.addEventListener('click', () => setTimeout(refreshScopeUI, 0));
-        showTab(TABS.some(([k]) => k === s.tab) ? s.tab : 'global');
+        showTab(TABS.some(([k]) => k === s.tab) ? s.tab : 'main');
 
-        root.querySelectorAll('textarea[data-scope]').forEach((ta) => {
-            ta.addEventListener('input', () => {
-                const { scope, field } = ta.dataset;
-                const key = `${scope}_${field}`;
-                const value = ta.value;
-                clearTimeout(scopeTimers[key]);
-                scopeTimers[key] = setTimeout(() => {
-                    writeScope(scope, { [field]: value }).catch((e) => console.error(`[${ID}] save ${field}`, e));
-                }, 600);
-            });
+        const pauto = $id('pauto');
+        pauto.addEventListener('change', () => { s.presetAuto = pauto.checked; saveSettings(); syncPresetUI(); });
+        $id('pset').addEventListener('change', (e) => { s.presetId = e.target.value; saveSettings(); syncPresetUI(); });
+        $id('pset_lang').addEventListener('change', (e) => { savePreset({ lang: e.target.value }); syncPresetUI(); });
+        const pstyle = $id('pset_style');
+        let styleTimer = null;
+        pstyle.addEventListener('input', () => {
+            clearTimeout(styleTimer);
+            styleTimer = setTimeout(() => savePreset({ style: pstyle.value.trim() }), 500);
+        });
+        $id('pset_add').addEventListener('click', async () => {
+            const name = String(await askName('새 프리셋 이름', `프리셋 ${presets().length + 1}`) ?? '').trim();
+            if (!name) return;
+            const p = { id: `p${Date.now().toString(36)}`, name: name.slice(0, 30), lang: 'any', glossary: '', style: '' };
+            presets().push(p);
+            s.presetId = p.id;
+            saveSettings();
+            syncPresetUI();
+        });
+        $id('pset_ren').addEventListener('click', async () => {
+            const cur = shownPreset();
+            const name = String(await askName('프리셋 이름', cur.name) ?? '').trim();
+            if (!name) return;
+            savePreset({ name: name.slice(0, 30) });
+            syncPresetUI();
+        });
+        $id('pset_del').addEventListener('click', async () => {
+            const list = presets();
+            if (list.length < 2) return;
+            const cur = shownPreset();
+            const c = ctx();
+            const ok = c.Popup?.show?.confirm
+                ? await c.Popup.show.confirm(`'${cur.name}' 프리셋을 지울까요?`, '용어집과 문체도 같이 지워져요.')
+                : window.confirm(`'${cur.name}' 프리셋을 지울까요?`);
+            if (!ok) return;
+            s.presets = list.filter((p) => p !== cur);
+            s.presetId = s.presets[0].id;
+            saveSettings();
+            syncPresetUI();
         });
 
         $id('redraw').addEventListener('click', () => rebuildAll());

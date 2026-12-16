@@ -700,3 +700,83 @@ body.rs-off .rs-redo {
 #rosetta_settings .rs-actions {
     gap: 8px;
 }
+
+/* ---------- 1.1.5: everything sits in the same cards (checked against a phone screenshot of 1.1.4) ---------- */
+/* on/off and "when" are two rows of one card, like the rest */
+#rosetta_settings .rs-topgroup .rs-main .rs-lab {
+    font-weight: 600;
+}
+/* a little more air between the tab bar and the first section header */
+#rosetta_settings .rs-pane.rs-shown {
+    padding-top: 4px !important;
+}
+/* help text lives under its own control, inside the card */
+#rosetta_settings .rs-ctl {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+#rosetta_settings .rs-ctl > .rs-hint {
+    font-size: 0.8em;
+    padding: 0 2px !important;
+}
+#rosetta_settings .rs-line:has(.rs-ctl > .rs-hint:not(:empty)) {
+    align-items: start;
+}
+#rosetta_settings .rs-line:has(.rs-ctl > .rs-hint:not(:empty)) > .rs-lab {
+    min-height: var(--rs-h);
+}
+
+/* folded sections are cards too: header row with the arrow on the right */
+#rosetta_settings .rs-more {
+    border: 1px solid var(--SmartThemeBorderColor) !important;
+    border-radius: 8px;
+    padding: 0 var(--rs-pad) !important;
+    display: flex;
+    flex-direction: column;
+}
+#rosetta_settings .rs-more > summary {
+    min-height: var(--rs-row);
+    padding: 0 !important;
+    justify-content: space-between;
+    font-weight: 500;
+    opacity: 1;
+}
+#rosetta_settings .rs-more > summary::before {
+    content: none;
+}
+#rosetta_settings .rs-more > summary::after {
+    content: "▾";
+    flex: none;
+    opacity: 0.55;
+    transform: rotate(-90deg);
+    transition: transform var(--animation-duration, 0.15s) ease;
+}
+#rosetta_settings .rs-more[open] > summary::after {
+    transform: rotate(0deg);
+}
+#rosetta_settings .rs-more > summary .rs-count {
+    margin-left: auto !important;
+    margin-right: 8px !important;
+}
+#rosetta_settings .rs-more[open] {
+    gap: 12px;
+    padding-bottom: var(--rs-pad) !important;
+}
+#rosetta_settings .rs-more[open] > summary {
+    border-bottom: 1px solid var(--SmartThemeBorderColor);
+}
+#rosetta_settings .rs-more + .rs-more {
+    margin-top: 0 !important;
+}
+#rosetta_settings .rs-more .rs-line-plain {
+    grid-template-columns: var(--rs-label) minmax(0, 1fr);
+}
+
+/* 1.1.6: preset picker row (select + three icon buttons, full width) */
+#rosetta_settings .rs-line.rs-line-full { grid-template-columns: 1fr; }
+#rosetta_settings .rs-line-full .rs-row { display: flex; gap: 6px; align-items: center; }
+#rosetta_settings .rs-line-full .rs-row select { flex: 1 1 auto; min-width: 0; }
+#rosetta_settings .rs-line-full .menu_button { flex: 0 0 32px; width: 32px; justify-content: center; }
+#rosetta_settings .rs-line-full .menu_button.disabled { opacity: .35; pointer-events: none; }
