@@ -376,9 +376,9 @@
     const VOICE_MAX_ROWS = 80;
     const VOICE_TAG_MAX = 30;       // named characters sent with their speech level
     const VOICE_FLAVOR_MAX = 4;     // speakers sent with their quirks too
-    const VOICE_SEND_CHARS = 1200;
+    const VOICE_SEND_CHARS = 600;
     const QUOTE_MARK_RE = /["“”„«»「」『』＂〝〞]/;
-    const VOICE_SOURCE_CHARS = 4500;
+    const VOICE_SOURCE_CHARS = 3000;
     const TAG_RE = /<([gv])>\s*([^<]*?)\s*<\/\1>/gi;
     const voiceJobs = new Map();      // chatId -> Promise
     const voiceFailed = new Set();    // chatIds whose card reading failed this session
@@ -557,7 +557,7 @@
     function voicePrompt(langName) {
         return [
             `You prepare notes for a translator who turns roleplay fiction into ${langName}.`,
-            `From the character cards and lore below, list each named character (at most 30), one per line as <v>Name = speech level | quirks</v>. Speech level: the register they use, 1-3 words in ${langName}. Quirks: verbal tics, sentence endings, how they address others, at most 12 words in ${langName}; leave empty if nothing stands out. Write the name exactly as spelled in the source; other names or nicknames may follow, separated by commas, before the = sign.`,
+            `From the character cards and lore below, list each named character (at most 30), one per line as <v>Name = speech level | quirks</v>. Write the notes in English to keep them short. Speech level: the register they should use in ${langName}, 1-3 words (for Korean use the romanized names: banmal, haeyo-che, hasipsio-che, hao-che, hage-che). Quirks: verbal tics, sentence endings, how they address others, at most 12 words; leave empty if nothing stands out. Write the name exactly as spelled in the source; other names or nicknames may follow, separated by commas, before the = sign.`,
             `Then list up to 20 names, forms of address and in-world terms, one per line as <g>source = ${langName} form</g>, with the source spelling exactly.`,
             'Output only these lines.',
         ].join('\n');
@@ -674,7 +674,7 @@
         }
         const tail = [];
         if (settings().autoGlossary) tail.push('<g>source = translation</g> per name or term not in the glossary');
-        if (settings().refOn) tail.push(`<v>Name = speech level | quirks, few ${langName} words</v> per character not noted above`);
+        if (settings().refOn) tail.push(`<v>Name = speech level | quirks, a few English words</v> per character not noted above`);
         if (tail.length) parts.push(`After all segments, add only new items, one per line: ${tail.join('; ')}.`);
         if (styles.length) {
             parts.push('Reader\'s notes on tone and wording (later notes win; the reply format above still applies):');
@@ -1099,7 +1099,7 @@
     function voiceRowHtml(name = '', level = '', note = '') {
         return '<div class="rs-pair rs-voice" data-auto="0">'
             + `<input class="text_pole rs-k" value="${escAttr(name)}" placeholder="이름">`
-            + `<input class="text_pole rs-l" value="${escAttr(level)}" placeholder="반말·존댓말">`
+            + `<input class="text_pole rs-l" value="${escAttr(level)}" placeholder="반말·존댓말 (banmal)">`
             + `<input class="text_pole rs-v" value="${escAttr(note)}" placeholder="말버릇 (대사할 때만 보내요)">`
             + '<button type="button" class="rs-x" title="지우기"><i class="fa-solid fa-xmark"></i></button></div>';
     }
