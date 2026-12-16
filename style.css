@@ -1,0 +1,165 @@
+/* 🗝 로제타 — classes inside messages get the "custom-" prefix from SillyTavern's sanitizer */
+
+/* ---------- in messages ---------- */
+.mes_text .custom-rs-o {
+    display: none;
+}
+
+/* 1: original under each translated line, small */
+body.rs-view-1 .mes_text .custom-rs-o {
+    display: block;
+    font-size: 0.82em;
+    opacity: 0.6;
+    margin: 0.1em 0 0.35em;
+}
+
+/* 2 / 4 / 5: tap a line to peek at its original */
+body.rs-tap .mes_text .custom-rs-l {
+    cursor: pointer;
+}
+body.rs-tap .mes_text .custom-rs-l.rs-open .custom-rs-o,
+body.rs-view-4 .mes_text .custom-rs-l.custom-rs-miss .custom-rs-o,
+body.rs-view-5 .mes_text .custom-rs-l.custom-rs-miss .custom-rs-o {
+    display: block;
+    font-size: 0.82em;
+    opacity: 0.6;
+    margin: 0.1em 0 0.35em;
+}
+
+/* 5: original dialogue right after each translated one */
+.mes_text .custom-rs-q {
+    font-size: 0.8em;
+    opacity: 0.6;
+    margin: 0 0.15em 0 0.35em;
+}
+.mes.rs-flip .mes_text .custom-rs-q {
+    display: none;
+}
+
+/* message button: show the whole original instead of the translation (any view) */
+.mes.rs-flip .mes_text .custom-rs-t {
+    display: none;
+}
+.mes.rs-flip .mes_text .custom-rs-o,
+body.rs-view-1 .mes.rs-flip .mes_text .custom-rs-o {
+    display: inline;
+    font-size: inherit;
+    opacity: 1;
+    margin: 0;
+}
+
+/* buttons */
+.mes[is_user="true"] .rs-btn,
+.mes[is_user="true"] .rs-redo,
+.mes[is_system="true"] .rs-btn,
+.mes[is_system="true"] .rs-redo,
+body.rs-off .rs-btn,
+body.rs-off .rs-redo {
+    display: none !important;
+}
+.mes_button.rs-btn.rs-done {
+    color: #c97b94;
+    opacity: 1;
+}
+.mes.rs-flip .mes_button.rs-btn.rs-done {
+    color: inherit;
+    opacity: 0.6;
+}
+
+/* ---------- settings panel ---------- */
+.rs-panel .inline-drawer-header {
+    background: linear-gradient(90deg, #e7a0b0, #c97b94);
+    color: #fff;
+    border-radius: 8px;
+}
+.rs-panel .inline-drawer-header b {
+    color: #fff;
+}
+.rs-panel .rs-card {
+    margin-top: 8px;
+}
+.rs-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: linear-gradient(180deg, #fff8f8, #fbeef0);
+    color: #5b3a44;
+    border: 1px solid #f0cfd8;
+}
+.rs-card small {
+    opacity: 0.75;
+    line-height: 1.35;
+}
+.rs-card .text_pole,
+.rs-card select {
+    background: #fff;
+    color: #5b3a44;
+    border: 1px solid #ecc2cd;
+    margin: 0;
+}
+.rs-card .checkbox_label span {
+    color: #5b3a44;
+    font-weight: 600;
+}
+.rs-row {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.rs-label {
+    font-weight: 600;
+    font-size: 0.92em;
+}
+.rs-radio {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+}
+.rs-radio input {
+    accent-color: #c97b94;
+}
+.rs-card input[type="checkbox"] {
+    accent-color: #c97b94;
+}
+.rs-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.rs-seg {
+    display: inline-flex;
+    border: 1px solid #e7a0b0;
+    border-radius: 999px;
+    overflow: hidden;
+}
+.rs-seg button {
+    border: 0;
+    background: transparent;
+    color: #c97b94;
+    font-size: 0.85em;
+    padding: 3px 10px;
+    cursor: pointer;
+}
+.rs-seg button.rs-on {
+    background: linear-gradient(90deg, #e7a0b0, #c97b94);
+    color: #fff;
+}
+.rs-seg button:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+.rs-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+}
+.rs-actions .menu_button {
+    background: #fff;
+    color: #c97b94;
+    border: 1px solid #e7a0b0;
+    width: auto;
+    padding: 4px 10px;
+}

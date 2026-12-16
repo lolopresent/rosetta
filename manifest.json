@@ -1,0 +1,11 @@
+{
+    "display_name": "🗝 로제타",
+    "loading_order": 120,
+    "js": "index.js",
+    "css": "style.css",
+    "author": "lolopresent",
+    "version": "1.0.0",
+    "homePage": "https://github.com/lolopresent/rosetta",
+    "auto_update": true,
+    "minimum_client_version": "1.13.0"
+}
