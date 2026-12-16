@@ -521,3 +521,182 @@ body.rs-off .rs-redo {
 #rosetta_settings .rs-line .rs-row select {
     min-width: 0;
 }
+
+/* ---------- 1.1.4: one rhythm for the whole panel ----------
+   Themes and SillyTavern add their own margins, heights and line heights to labels, selects,
+   inputs and buttons. Inside this panel, spacing comes only from gaps, on one scale:
+   4px inside a row, 8px between rows of a list, 12px between sections. Every control is 32px tall. */
+#rosetta_settings {
+    --rs-h: 32px;
+    --rs-row: 44px;
+    --rs-pad: 12px;
+    --rs-label: 7em;
+}
+#rosetta_settings .rs-body,
+#rosetta_settings .rs-body * {
+    margin: 0 !important;
+    line-height: 1.4 !important;
+    box-sizing: border-box;
+}
+#rosetta_settings .rs-body {
+    gap: 12px;
+    padding: 8px 0 12px;
+}
+#rosetta_settings .rs-pane.rs-shown {
+    gap: 12px;
+}
+#rosetta_settings .rs-sec,
+#rosetta_settings .rs-field {
+    gap: 6px;
+}
+#rosetta_settings .rs-list {
+    gap: 6px;
+}
+
+/* every control the same height */
+#rosetta_settings .rs-body select,
+#rosetta_settings .rs-body select.text_pole,
+#rosetta_settings .rs-body input.text_pole {
+    height: var(--rs-h) !important;
+    min-height: var(--rs-h) !important;
+    max-height: var(--rs-h) !important;
+    padding: 0 8px !important;
+    border-radius: 6px;
+}
+#rosetta_settings .rs-body select,
+#rosetta_settings .rs-body select.text_pole {
+    padding-right: 22px !important;
+}
+#rosetta_settings .rs-body textarea {
+    padding: 6px 8px !important;
+    border-radius: 6px;
+}
+#rosetta_settings .rs-body .menu_button {
+    height: var(--rs-h) !important;
+    min-height: var(--rs-h) !important;
+    padding: 0 10px !important;
+    border-radius: 6px;
+    justify-content: center;
+}
+#rosetta_settings .rs-body .menu_button:not(:has(span)) {
+    width: var(--rs-h) !important;
+    padding: 0 !important;
+}
+
+/* rows: same height, label column the same width everywhere, so controls line up */
+#rosetta_settings .rs-line {
+    display: grid !important;
+    grid-template-columns: var(--rs-label) minmax(0, 1fr);
+    align-items: center;
+    column-gap: 12px;
+    min-height: var(--rs-row);
+    padding: 6px var(--rs-pad) !important;
+}
+#rosetta_settings .rs-line.rs-switch {
+    grid-template-columns: minmax(0, 1fr) auto;
+}
+#rosetta_settings .rs-line.rs-line-plain {
+    min-height: var(--rs-h);
+    padding: 0 !important;
+}
+#rosetta_settings .rs-lab {
+    display: flex !important;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0;
+    font-weight: 500;
+}
+#rosetta_settings .rs-lab small {
+    display: block !important;
+    font-size: 0.8em;
+}
+
+/* headers, help lines and row labels start at the same left edge */
+#rosetta_settings .rs-sec-h,
+#rosetta_settings .rs-sec > .rs-hint {
+    padding: 0 var(--rs-pad) !important;
+}
+#rosetta_settings .rs-pane > .rs-hint {
+    padding: 0 2px !important;
+}
+
+/* top row: switch and select side by side, both 32px */
+#rosetta_settings .rs-top {
+    min-height: var(--rs-h);
+    gap: 12px;
+}
+#rosetta_settings .rs-top .rs-switch {
+    height: var(--rs-h);
+}
+
+/* tabs: one line under the row, no negative margins */
+#rosetta_settings .rs-tab {
+    min-height: 36px;
+    padding: 0 4px !important;
+    border-bottom: 0;
+    box-shadow: inset 0 -2px 0 transparent;
+}
+#rosetta_settings .rs-tab.rs-on {
+    box-shadow: inset 0 -2px 0 var(--SmartThemeQuoteColor);
+}
+
+/* folded sections look like one more row */
+#rosetta_settings .rs-more {
+    border-top: 1px solid var(--SmartThemeBorderColor);
+    padding-top: 8px !important;
+}
+#rosetta_settings .rs-more > summary {
+    display: flex !important;
+    align-items: center;
+    gap: 6px;
+    min-height: var(--rs-h);
+    list-style: none;
+}
+#rosetta_settings .rs-more > summary::-webkit-details-marker {
+    display: none;
+}
+#rosetta_settings .rs-more > summary::before {
+    content: "▸";
+    display: inline-block;
+    width: 1em;
+    opacity: 0.6;
+    transition: transform var(--animation-duration, 0.15s) ease;
+}
+#rosetta_settings .rs-more[open] > summary::before {
+    transform: rotate(90deg);
+}
+#rosetta_settings .rs-more[open] {
+    gap: 12px;
+}
+#rosetta_settings .rs-more + .rs-more {
+    margin-top: -4px !important;
+}
+
+/* glossary rows and the add button share the control height */
+#rosetta_settings .rs-pair {
+    gap: 6px;
+    min-height: var(--rs-h);
+}
+#rosetta_settings .rs-pair input.text_pole {
+    padding: 0 8px !important;
+}
+#rosetta_settings .rs-x {
+    width: var(--rs-h);
+    height: var(--rs-h);
+    padding: 0 !important;
+}
+#rosetta_settings .rs-body .rs-add {
+    height: 30px !important;
+    min-height: 30px !important;
+}
+#rosetta_settings .rs-field > label {
+    display: flex !important;
+    align-items: baseline;
+    gap: 6px;
+}
+#rosetta_settings .rs-field > label small {
+    display: inline !important;
+}
+#rosetta_settings .rs-actions {
+    gap: 8px;
+}
